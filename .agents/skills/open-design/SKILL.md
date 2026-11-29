@@ -13,7 +13,7 @@ This skill activates OpenDesign capabilities within Antigravity, turning user br
 - When standardizing color palettes, CSS variables, and typography according to `DESIGN.md`.
 
 ## OpenDesign Design Workflow
-1. **Read Brand Contract**: Always refer to [DESIGN.md](file:///c:/Users/hoang/Downloads/test-cpanel-avatar/DESIGN.md) for color tokens, typography, glassmorphism, and component hierarchy.
+1. **Read Brand Contract**: Always refer to [docs/DESIGN.md](file:///c:/Users/hoang/Downloads/test-cpanel-avatar/docs/DESIGN.md) for color tokens, typography, glassmorphism, and component hierarchy.
 2. **Artifact Types**:
    - **Live Dashboards & CPanel**: Real-time worker monitoring, bot activity matrix, stats indicators with pulse animations.
    - **Modals & Setup**: Polished glassmorphic dialogues with smooth inputs and micro-animations.

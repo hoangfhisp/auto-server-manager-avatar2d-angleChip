@@ -2,7 +2,7 @@ const Account = require('../../domain/entities/Account');
 const ServerLimitRule = require('../../domain/rules/ServerLimitRule');
 const RmsWriter = require('../../infrastructure/storage/RmsWriter');
 const AccountMapper = require('../mappers/AccountMapper');
-const { NotFoundException, BadRequestException } = require('../../domain/errors');
+const { NotFoundException, BadRequestException, ConflictException } = require('../../domain/errors');
 
 /**
  * AccountService (Application Layer)
@@ -10,13 +10,14 @@ const { NotFoundException, BadRequestException } = require('../../domain/errors'
  * Single-table operations (1 table) -> Bypasses transaction to maximize performance.
  */
 class AccountService {
-  constructor(accountRepo, fileRepo, proxyRepo, settingRepo, multiBotManager, userRepo = null) {
+  constructor(accountRepo, fileRepo, proxyRepo, settingRepo, multiBotManager, userRepo = null, proxyMigrationLogRepo = null) {
     this.accountRepo = accountRepo;
     this.fileRepo = fileRepo;
     this.proxyRepo = proxyRepo;
     this.settingRepo = settingRepo;
     this.multiBotManager = multiBotManager;
     this.userRepo = userRepo;
+    this.proxyMigrationLogRepo = proxyMigrationLogRepo;
   }
 
   async _getRentalPlanRules() {
@@ -179,6 +180,20 @@ class AccountService {
       } catch (e) {}
     }
 
+    if (targetAccount) {
+      const hasActiveRental = !targetAccount.deletedAt
+        && Boolean(targetAccount.userId || targetAccount.rentalPlan)
+        && targetAccount.rentalExpiresAt
+        && new Date(targetAccount.rentalExpiresAt).getTime() > Date.now();
+      if (hasActiveRental) {
+        throw new ConflictException(`Không thể xóa tài khoản [${targetAccount.username || accountId}] vì đang có khách hàng thuê hoạt động!`);
+      }
+    }
+
+    if (this.multiBotManager && typeof this.multiBotManager.isAccountRunning === 'function' && this.multiBotManager.isAccountRunning(accountId)) {
+      throw new ConflictException(`Không thể xóa tài khoản [${targetAccount?.username || accountId}] vì bot đang chạy! Vui lòng dừng bot trước.`);
+    }
+
     // Stop bot if running
     if (this.multiBotManager) {
       try {
@@ -210,6 +225,9 @@ class AccountService {
     if (!targetAcc) {
       throw new NotFoundException(`Không tìm thấy tài khoản với ID [${accountId}]!`);
     }
+
+    const previousProxyId = targetAcc.proxyId || null;
+    const previousServerId = parseInt(targetAcc.serverId, 10) === 1 ? 1 : 0;
 
     const sId = parseInt(newServerId !== undefined ? newServerId : (targetAcc.serverId === 0 ? 1 : 0), 10) === 1 ? 1 : 0;
     const serverName = sId === 0 ? 'Hoàn Mỹ' : 'Diệu Kỳ';
@@ -261,6 +279,22 @@ class AccountService {
 
     // Single table update (accounts) -> NO transaction needed
     await this.accountRepo.save(targetAcc);
+
+    if (previousProxyId && targetAcc.proxyId && previousProxyId !== targetAcc.proxyId && this.proxyMigrationLogRepo && typeof this.proxyMigrationLogRepo.save === 'function') {
+      try {
+        await this.proxyMigrationLogRepo.save({
+          accountId: targetAcc.id,
+          fromProxyId: previousProxyId,
+          toProxyId: targetAcc.proxyId,
+          fromServerId: previousServerId,
+          toServerId: sId,
+          isEmergency: Boolean(targetAcc.isEmergencySlot),
+          reason: `Chuyển Server sang [${serverName}] (Tự động đổi Proxy)`
+        });
+      } catch (logErr) {
+        console.warn('[AccountService] Không thể ghi proxy migration log:', logErr.message);
+      }
+    }
 
     // If running, restart the bot with the new server
     if (this.multiBotManager && this.multiBotManager.isAccountRunning(accountId)) {

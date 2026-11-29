@@ -56,24 +56,24 @@ class CancelSlotUseCase {
         try {
           const rules = await this.settingRepo.get('rental_allocation_rules');
           if (rules) {
-            if (rules.cancellationFeePercent !== undefined && rules.cancellationFeePercent !== null) {
-              const f = parseInt(rules.cancellationFeePercent, 10);
-              if (!isNaN(f) && f >= 0 && f <= 100) cancelFeePercent = f;
+            if (rules.cancellationFeePercent !== undefined && rules.cancellationFeePercent !== null && rules.cancellationFeePercent !== '' && typeof rules.cancellationFeePercent !== 'boolean') {
+              const f = Number(rules.cancellationFeePercent);
+              if (Number.isFinite(f) && f >= 0 && f <= 100) cancelFeePercent = f;
             }
-            if (rules.minHoldHours !== undefined && rules.minHoldHours !== null) {
-              const m = parseInt(rules.minHoldHours, 10);
-              if (!isNaN(m) && m >= 0) minHoldHours = m;
+            if (rules.minHoldHours !== undefined && rules.minHoldHours !== null && rules.minHoldHours !== '' && typeof rules.minHoldHours !== 'boolean') {
+              const m = Number(rules.minHoldHours);
+              if (Number.isFinite(m) && m >= 0) minHoldHours = m;
             }
           }
           const feeCfg = await this.settingRepo.get('rental_cancel_fee_percent');
-          if (feeCfg !== null && feeCfg !== undefined) {
-            const f = parseInt(feeCfg, 10);
-            if (!isNaN(f) && f >= 0 && f <= 100) cancelFeePercent = f;
+          if (feeCfg !== null && feeCfg !== undefined && feeCfg !== '' && typeof feeCfg !== 'boolean') {
+            const f = Number(feeCfg);
+            if (Number.isFinite(f) && f >= 0 && f <= 100) cancelFeePercent = f;
           }
           const minHoldCfg = await this.settingRepo.get('rental_min_hold_hours');
-          if (minHoldCfg !== null && minHoldCfg !== undefined) {
-            const m = parseInt(minHoldCfg, 10);
-            if (!isNaN(m) && m >= 0) minHoldHours = m;
+          if (minHoldCfg !== null && minHoldCfg !== undefined && minHoldCfg !== '' && typeof minHoldCfg !== 'boolean') {
+            const m = Number(minHoldCfg);
+            if (Number.isFinite(m) && m >= 0) minHoldHours = m;
           }
         } catch (e) {}
       }
@@ -98,7 +98,7 @@ class CancelSlotUseCase {
       // 2. TÍNH TIỀN HOÀN: Làm tròn theo giây để tránh lệch 1đ do chênh lệch mili-giây
       const remainingSeconds = Math.round(remainingMs / 1000);
       const totalMonthSeconds = 30 * 86400;
-      const effectivePrice = account.effectivePriceMonth || 50000;
+      const effectivePrice = account.effectivePriceMonth ?? 50000;
       const grossRefund = remainingSeconds > 0
         ? Math.floor((remainingSeconds / totalMonthSeconds) * effectivePrice)
         : 0;

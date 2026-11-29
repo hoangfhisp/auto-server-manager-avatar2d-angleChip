@@ -2,6 +2,7 @@ const {
   mysqlTable,
   varchar,
   text,
+  longtext,
   int,
   tinyint,
   bigint,
@@ -11,7 +12,8 @@ const {
   mysqlEnum,
   json,
   index,
-  uniqueIndex
+  uniqueIndex,
+  foreignKey
 } = require('drizzle-orm/mysql-core');
 const { relations } = require('drizzle-orm');
 
@@ -26,10 +28,11 @@ const users = mysqlTable('users', {
   id: varchar('id', { length: 50 }).primaryKey(),
   email: varchar('email', { length: 150 }).notNull().unique(),
   password: varchar('password', { length: 255 }).notNull(),
-  phone: varchar('phone', { length: 20 }),
+  phone: varchar('phone', { length: 20 }).unique(),
   role: mysqlEnum('role', ['USER', 'ADMIN']).notNull().default('USER'),
   status: mysqlEnum('status', ['ACTIVE', 'INACTIVE', 'BANNED']).notNull().default('ACTIVE'),
   balance: bigint('balance', { mode: 'number' }).notNull().default(0),
+  tokenVersion: int('token_version').notNull().default(1),
   lastLoginAt: datetime('last_login_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().onUpdateNow()
@@ -38,7 +41,8 @@ const users = mysqlTable('users', {
   index('idx_users_phone').on(table.phone),
   index('idx_users_role').on(table.role),
   index('idx_users_status').on(table.status),
-  index('idx_users_role_status').on(table.role, table.status)
+  index('idx_users_role_status').on(table.role, table.status),
+  index('idx_users_created_at').on(table.createdAt)
 ]);
 
 // 2. Bot Files Table
@@ -86,7 +90,8 @@ const proxies = mysqlTable('proxies', {
   index('idx_proxies_status').on(table.isActive, table.isExpired),
   index('idx_proxies_host_port').on(table.host, table.port),
   index('idx_proxies_status_expires').on(table.status, table.expiresAt),
-  index('idx_proxies_external_id').on(table.externalId)
+  index('idx_proxies_external_id').on(table.externalId),
+  index('idx_proxies_tier_status').on(table.tier, table.status)
 ]);
 
 // 4. Accounts Table
@@ -108,7 +113,7 @@ const accounts = mysqlTable('accounts', {
   pendingReset: boolean('pending_reset').notNull().default(false),
   rentalExpiresAt: datetime('rental_expires_at'),
   rentalPlan: varchar('rental_plan', { length: 50 }),
-  effectivePriceMonth: int('effective_price_month'),
+  effectivePriceMonth: bigint('effective_price_month', { mode: 'number' }),
   farmSettings: json('farm_settings'),
   diamondSettings: json('diamond_settings'),
   fishSettings: json('fish_settings'),
@@ -126,31 +131,48 @@ const accounts = mysqlTable('accounts', {
   index('idx_accounts_file_server').on(table.fileId, table.serverId),
   index('idx_accounts_rental_expires').on(table.rentalExpiresAt),
   index('idx_accounts_user_created').on(table.userId, table.createdAt),
-  index('idx_accounts_user_server').on(table.userId, table.serverId)
+  index('idx_accounts_user_server').on(table.userId, table.serverId),
+  index('idx_accounts_deleted_expires').on(table.deletedAt, table.rentalExpiresAt),
+  index('idx_accounts_proxy_deleted').on(table.proxyId, table.deletedAt),
+  foreignKey({ columns: [table.userId], foreignColumns: [users.id], name: 'fk_accounts_user' }).onDelete('set null'),
+  foreignKey({ columns: [table.fileId], foreignColumns: [botFiles.id], name: 'fk_accounts_file' }).onDelete('restrict'),
+  foreignKey({ columns: [table.proxyId], foreignColumns: [proxies.id], name: 'fk_accounts_proxy' }).onDelete('set null')
 ]);
 
 // 5. Transactions Table
 const transactions = mysqlTable('transactions', {
   id: varchar('id', { length: 50 }).primaryKey(),
   userId: varchar('user_id', { length: 50 }).notNull(),
+  accountId: varchar('account_id', { length: 50 }),
+  actorId: varchar('actor_id', { length: 50 }),
   orderCode: bigint('order_code', { mode: 'number' }),
-  type: mysqlEnum('type', ['TOPUP', 'RENTAL', 'RENEWAL', 'REFUND']).notNull().default('TOPUP'),
+  type: mysqlEnum('type', ['TOPUP', 'RENTAL', 'RENEWAL', 'REFUND', 'ADMIN_CREDIT', 'ADMIN_DEBIT']).notNull().default('TOPUP'),
   amount: bigint('amount', { mode: 'number' }).notNull().default(0),
+  cashAmount: bigint('cash_amount', { mode: 'number' }).notNull().default(0),
+  bonusAmount: bigint('bonus_amount', { mode: 'number' }).notNull().default(0),
   balanceBefore: bigint('balance_before', { mode: 'number' }).notNull().default(0),
   balanceAfter: bigint('balance_after', { mode: 'number' }).notNull().default(0),
   description: text('description'),
   voucherCode: varchar('voucher_code', { length: 50 }),
+  showAdminIdentity: boolean('show_admin_identity').notNull().default(false),
+  idempotencyKey: varchar('idempotency_key', { length: 100 }),
   status: mysqlEnum('status', ['SUCCESS', 'PENDING', 'FAILED', 'CANCELLED']).notNull().default('SUCCESS'),
-  createdAt: timestamp('created_at').defaultNow().notNull()
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().onUpdateNow()
 }, (table) => [
   index('idx_transactions_user_id').on(table.userId),
   uniqueIndex('uidx_transactions_order_code').on(table.orderCode),
+  uniqueIndex('uidx_transactions_idempotency_key').on(table.idempotencyKey),
   index('idx_transactions_status').on(table.status),
   index('idx_transactions_type').on(table.type),
   index('idx_transactions_created_at').on(table.createdAt),
   index('idx_transactions_user_created').on(table.userId, table.createdAt),
   index('idx_transactions_user_type').on(table.userId, table.type),
-  index('idx_transactions_user_voucher').on(table.userId, table.voucherCode)
+  index('idx_transactions_user_voucher').on(table.userId, table.voucherCode),
+  index('idx_transactions_status_type_created').on(table.status, table.type, table.createdAt),
+  index('idx_transactions_account_id').on(table.accountId),
+  index('idx_transactions_actor_id').on(table.actorId),
+  foreignKey({ columns: [table.userId], foreignColumns: [users.id], name: 'fk_transactions_user' }).onDelete('restrict')
 ]);
 
 // 6. Vouchers Table
@@ -166,17 +188,20 @@ const vouchers = mysqlTable('vouchers', {
   usedCount: int('used_count').notNull().default(0),
   expiresAt: datetime('expires_at'),
   isActive: boolean('is_active').notNull().default(true),
-  createdAt: timestamp('created_at').defaultNow().notNull()
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().onUpdateNow(),
+  deletedAt: datetime('deleted_at')
 }, (table) => [
   index('idx_vouchers_code').on(table.code),
   index('idx_vouchers_active').on(table.isActive),
-  index('idx_vouchers_expires').on(table.expiresAt)
+  index('idx_vouchers_expires').on(table.expiresAt),
+  index('idx_vouchers_deleted_active').on(table.deletedAt, table.isActive)
 ]);
 
 // 7. System Settings Table
 const systemSettings = mysqlTable('system_settings', {
   settingKey: varchar('setting_key', { length: 100 }).primaryKey(),
-  settingValue: text('setting_value').notNull(),
+  settingValue: longtext('setting_value').notNull(),
   description: varchar('description', { length: 255 }),
   updatedAt: timestamp('updated_at').defaultNow().onUpdateNow()
 });
@@ -191,7 +216,9 @@ const refreshTokens = mysqlTable('refresh_tokens', {
   createdAt: timestamp('created_at').defaultNow().notNull()
 }, (table) => [
   index('idx_refresh_tokens_user_id').on(table.userId),
-  index('idx_refresh_tokens_token_hash').on(table.tokenHash)
+  index('idx_refresh_tokens_token_hash').on(table.tokenHash),
+  index('idx_refresh_tokens_expires_revoked').on(table.expiresAt, table.revokedAt),
+  foreignKey({ columns: [table.userId], foreignColumns: [users.id], name: 'fk_refresh_tokens_user' }).onDelete('cascade')
 ]);
 
 // Relations Definitions
@@ -250,7 +277,28 @@ const proxyMigrationLogs = mysqlTable('proxy_migration_logs', {
   createdAt: timestamp('created_at').defaultNow().notNull()
 }, (table) => [
   index('idx_pml_account').on(table.accountId),
-  index('idx_pml_created').on(table.createdAt)
+  index('idx_pml_created').on(table.createdAt),
+  index('idx_pml_reason_created').on(table.reason, table.createdAt)
+]);
+
+// 10. Audit Logs Table (Append-Only Admin & Security Audit Trail)
+const auditLogs = mysqlTable('audit_logs', {
+  id: varchar('id', { length: 50 }).primaryKey(),
+  actorId: varchar('actor_id', { length: 50 }),
+  actorEmail: varchar('actor_email', { length: 150 }),
+  actorRole: varchar('actor_role', { length: 30 }),
+  action: varchar('action', { length: 100 }).notNull(),
+  targetType: varchar('target_type', { length: 50 }),
+  targetId: varchar('target_id', { length: 100 }),
+  beforeState: json('before_state'),
+  afterState: json('after_state'),
+  metadata: json('metadata'),
+  ipAddress: varchar('ip_address', { length: 64 }),
+  createdAt: timestamp('created_at').defaultNow().notNull()
+}, (table) => [
+  index('idx_audit_logs_actor_created').on(table.actorId, table.createdAt),
+  index('idx_audit_logs_action_created').on(table.action, table.createdAt),
+  index('idx_audit_logs_target').on(table.targetType, table.targetId)
 ]);
 
 module.exports = {
@@ -263,6 +311,7 @@ module.exports = {
   systemSettings,
   refreshTokens,
   proxyMigrationLogs,
+  auditLogs,
   usersRelations,
   transactionsRelations,
   refreshTokensRelations,

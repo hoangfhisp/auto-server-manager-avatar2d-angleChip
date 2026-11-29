@@ -162,11 +162,13 @@ class MultiBotManager extends EventEmitter {
 
     this.sseEventBus.addLog({
       type: 'warn',
+      adminOnly: true,
       text: '⏹️ Đã dừng tất cả các tiến trình bot đang chạy.'
     });
 
     this.sseEventBus.broadcast('bot-status-changed', {
-      runningCount: 0
+      runningCount: 0,
+      adminOnly: true
     });
 
     return { success: true, message: 'Đã dừng tất cả bot.' };
@@ -392,23 +394,29 @@ class MultiBotManager extends EventEmitter {
 
     if (isActuallyExpired) {
       if (this.sseEventBus) {
-        this.sseEventBus.broadcast('bot-status-changed', {
-          type: 'proxy-expired',
-          proxyId,
-          reason
-        });
         let username = '';
+        let ownerUserId = null;
         if (accountId && this.accountRepo) {
           try {
             const acc = await this.accountRepo.findById(accountId);
-            if (acc) username = acc.username;
+            if (acc) {
+              username = acc.username;
+              ownerUserId = acc.userId || null;
+            }
           } catch (e) {}
         }
+        this.sseEventBus.broadcast('bot-status-changed', {
+          type: 'proxy-expired',
+          proxyId,
+          reason,
+          ...(ownerUserId ? { userId: ownerUserId } : { adminOnly: true })
+        });
         this.sseEventBus.addLog({
           timestamp: formatLogTimestamp(),
           type: 'error',
           accountId: accountId,
           username,
+          adminOnly: true,
           text: `🛑 [PROXY ALERT]: Proxy [${proxyName}] (${proxyHost}) ĐÃ HẾT HẠN THỰC SỰ (${reason})! Đã đánh dấu cờ hết hạn.`
         });
       }
@@ -436,6 +444,7 @@ class MultiBotManager extends EventEmitter {
           type: 'warn',
           accountId: accountId,
           username: '',
+          adminOnly: true,
           text: `⚠️ [PROXY RECOVERY]: Proxy [${proxyName}] mất kết nối (${reason}) nhưng còn hạn dùng! ${rotated ? 'Đã tự động xoay IP mới thành công.' : 'Giữ nguyên trạng thái để thử lại, không hủy proxy.'}`
         });
       }

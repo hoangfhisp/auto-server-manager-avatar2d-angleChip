@@ -21,7 +21,7 @@ const logger = LoggerFactory.getLogger('ProxyLifecycleCron');
  *     - If empty -> Mark EXPIRED and let proxy.vn auto-terminate (0 VND cost)
  */
 class ProxyLifecycleCron {
-  constructor({ proxyRepo, accountRepo, multiBotManager, proxyVnApiClient = null, sseEventBus = null, dbPool = null, mutex = null, settingRepo = null }) {
+  constructor({ proxyRepo, accountRepo, multiBotManager, proxyVnApiClient = null, sseEventBus = null, dbPool = null, mutex = null, settingRepo = null, proxyMigrationLogRepo = null }) {
     this.proxyRepo = proxyRepo;
     this.accountRepo = accountRepo;
     this.multiBotManager = multiBotManager;
@@ -30,6 +30,7 @@ class ProxyLifecycleCron {
     this.dbPool = dbPool;
     this.mutex = mutex || AsyncMutex.globalAllocationMutex || new AsyncMutex('proxy-lifecycle-cron');
     this.settingRepo = settingRepo;
+    this.proxyMigrationLogRepo = proxyMigrationLogRepo;
     this.timer = null;
     this.isRunning = false;
   }
@@ -75,7 +76,7 @@ class ProxyLifecycleCron {
         const duration = Date.now() - startTime;
         // Broadcast SSE if bus available
         if (this.sseEventBus) {
-          this.sseEventBus.broadcast('proxy-status-changed', { timestamp: Date.now() });
+          this.sseEventBus.broadcast('proxy-status-changed', { timestamp: Date.now(), adminOnly: true });
         }
       }
     });
@@ -324,6 +325,22 @@ class ProxyLifecycleCron {
   }
 
   async _logMigration({ accountId, fromProxyId, toProxyId, fromServerId, toServerId, isEmergency = false, reason = '' }) {
+    if (this.proxyMigrationLogRepo && typeof this.proxyMigrationLogRepo.save === 'function') {
+      try {
+        await this.proxyMigrationLogRepo.save({
+          accountId,
+          fromProxyId: fromProxyId || '',
+          toProxyId: toProxyId || '',
+          fromServerId,
+          toServerId,
+          isEmergency: Boolean(isEmergency),
+          reason
+        });
+        return;
+      } catch (e) {
+        console.warn('Could not insert migration log via repository:', e.message);
+      }
+    }
     if (!this.dbPool) return;
     try {
       const pool = this.dbPool.getPool ? this.dbPool.getPool() : this.dbPool;

@@ -16,14 +16,6 @@
 
     fixRms(accountId) {
       return http().post('/api/accounts/fix-rms', { id: accountId });
-    },
-
-    randomTestRms(accountId, rounds = 5) {
-      return http().post('/api/accounts/random-test-rms', { id: accountId, rounds });
-    },
-
-    restoreOriginalRms(accountId) {
-      return http().post('/api/accounts/restore-original-rms', { id: accountId });
     }
   };
 

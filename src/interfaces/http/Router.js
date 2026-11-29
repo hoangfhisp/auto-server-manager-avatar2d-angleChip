@@ -16,19 +16,17 @@ class Router {
 
   _register(method, pathname, handler, isPrefix = false) {
     const paramNames = [];
-    let regex = null;
-
-    if (pathname.includes(':')) {
-      const parts = pathname.split('/');
-      const regexParts = parts.map(part => {
-        if (part.startsWith(':')) {
-          paramNames.push(part.slice(1));
-          return '([^\\/]+)';
-        }
-        return part.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
-      });
-      regex = new RegExp('^' + regexParts.join('/') + '$');
-    }
+    const parts = pathname.split('/');
+    const regexParts = parts.map(part => {
+      if (part.startsWith(':')) {
+        paramNames.push(part.slice(1));
+        return '([^\\/]+)';
+      }
+      return part.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
+    });
+    const regex = isPrefix
+      ? new RegExp('^' + regexParts.join('/'))
+      : new RegExp('^' + regexParts.join('/') + '$');
 
     this.routes.push({
       method: method.toUpperCase(),

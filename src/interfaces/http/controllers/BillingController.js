@@ -1,6 +1,6 @@
 const ApiResponse = require('../../../application/dtos/common/ApiResponse');
 const { sendErrorResponse } = require('../helpers/errorHandler');
-const { TooManyRequestsException, UnauthorizedException } = require('../../../domain/errors');
+const { BadRequestException, TooManyRequestsException, UnauthorizedException } = require('../../../domain/errors');
 const { defaultRateLimiter } = require('../../../infrastructure/security/RateLimiter');
 
 /**
@@ -62,12 +62,17 @@ class BillingController {
   async topup(req, res, sendJson, parseJsonBody) {
     try {
       const body = await parseJsonBody(req);
-      const userId = req.user?.sub;
+      const userId = body.userId;
+      if (!userId) {
+        throw new BadRequestException('Vui lòng chọn người dùng cần nạp tiền (userId)!');
+      }
       const result = await this.billingUseCase.topupBalance({
         userId,
         amount: body.amount,
         method: body.method,
-        description: body.description
+        description: body.description,
+        actorId: req.user?.sub || null,
+        idempotencyKey: body.idempotencyKey || req.headers['idempotency-key'] || null
       });
 
       return sendJson(res, 200, ApiResponse.success(result, 'Nạp tiền vào tài khoản thành công!'));
@@ -181,10 +186,15 @@ class BillingController {
     try {
       const body = await parseJsonBody(req);
       const result = await this.billingUseCase.adminAdjustBalance({
-        adminUserId: req.user?.sub,
+        adminUserId: req.user?.sub || null,
         targetUserId: body.userId,
         amount: body.amount,
-        reason: body.reason
+        reason: body.reason,
+        revealAdminIdentity: Boolean(body.revealAdminIdentity),
+        idempotencyKey: body.idempotencyKey || req.headers['idempotency-key'] || null,
+        actorEmail: req.user?.email || null,
+        actorRole: req.user?.role || null,
+        ipAddress: req.socket?.remoteAddress || null
       });
       return sendJson(res, 200, ApiResponse.success(result, 'Điều chỉnh số dư thành công!'));
     } catch (err) {
@@ -195,7 +205,13 @@ class BillingController {
   async updateTopupSettings(req, res, sendJson, parseJsonBody) {
     try {
       const body = await parseJsonBody(req);
-      const result = await this.billingUseCase.updateTopupSettings(body);
+      const actor = {
+        actorId: req.user?.sub || null,
+        actorEmail: req.user?.email || null,
+        actorRole: req.user?.role || null,
+        ipAddress: req.socket?.remoteAddress || null
+      };
+      const result = await this.billingUseCase.updateTopupSettings(body, actor);
       return sendJson(res, 200, ApiResponse.success(result, 'Cập nhật cấu hình nạp tiền thành công!'));
     } catch (err) {
       return this._sendError(res, sendJson, err);

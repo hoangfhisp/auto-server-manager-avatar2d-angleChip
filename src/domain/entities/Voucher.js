@@ -1,6 +1,15 @@
 const { BadRequestException } = require('../errors');
 const { uuidv7 } = require('../../shared/utils/uuid');
 
+function parseStrictVoucherInt(value, fallback) {
+  if (value === undefined) return fallback;
+  if (value === null || typeof value === 'boolean' || typeof value === 'object') return NaN;
+  if (typeof value === 'string' && value.trim() === '') return NaN;
+  const num = Number(value);
+  if (!Number.isFinite(num)) return NaN;
+  return Math.trunc(num);
+}
+
 /**
  * Voucher Entity (Domain Layer)
  * Validates discount codes and computes promotional discount amounts.
@@ -11,42 +20,76 @@ class Voucher {
     code,
     discountPercent = 0,
     discountAmount = 0,
-    maxDiscountAmount = 0,
-    minOrder = 0,
+    maxDiscountAmount,
+    maxDiscount,
+    minOrder,
+    minOrderAmount,
     maxUses = 100,
     maxUsesPerUser = 1,
     usedCount = 0,
     expiresAt = null,
     isActive = true,
-    createdAt = null
-  }) {
+    createdAt = null,
+    updatedAt = null,
+    deletedAt = null
+  } = {}) {
     this.id = id || uuidv7();
     this.code = String(code || '').trim().toUpperCase();
-    this.discountPercent = Math.min(100, Math.max(0, parseInt(discountPercent || 0, 10)));
-    this.discountAmount = Math.max(0, parseInt(discountAmount || 0, 10));
-    this.maxDiscountAmount = Math.max(0, parseInt(maxDiscountAmount || 0, 10));
-    this.minOrder = Math.max(0, parseInt(minOrder || 0, 10));
-    this.maxUses = Math.max(1, parseInt(maxUses || 100, 10));
-    this.maxUsesPerUser = Math.max(1, parseInt(maxUsesPerUser || 1, 10));
-    this.usedCount = Math.max(0, parseInt(usedCount || 0, 10));
+    const resolvedMaxDiscount = maxDiscountAmount !== undefined ? maxDiscountAmount : maxDiscount;
+    const resolvedMinOrder = minOrder !== undefined ? minOrder : minOrderAmount;
+    this.discountPercent = parseStrictVoucherInt(discountPercent, 0);
+    this.discountAmount = parseStrictVoucherInt(discountAmount, 0);
+    this.maxDiscountAmount = parseStrictVoucherInt(resolvedMaxDiscount, 0);
+    this.minOrder = parseStrictVoucherInt(resolvedMinOrder, 0);
+    this.maxUses = parseStrictVoucherInt(maxUses, 100);
+    this.maxUsesPerUser = parseStrictVoucherInt(maxUsesPerUser, 1);
+    this.usedCount = parseStrictVoucherInt(usedCount, 0);
     this.expiresAt = expiresAt ? new Date(expiresAt) : null;
     this.isActive = Boolean(isActive);
     this.createdAt = createdAt ? new Date(createdAt) : new Date();
+    this.updatedAt = updatedAt ? new Date(updatedAt) : null;
+    this.deletedAt = deletedAt ? new Date(deletedAt) : null;
   }
 
   validate() {
     if (!this.code) {
       throw new BadRequestException('Mã voucher không được để trống!');
     }
+    if (!Number.isFinite(this.discountPercent) || this.discountPercent < 0 || this.discountPercent > 100) {
+      throw new BadRequestException('Phần trăm giảm giá phải là số hợp lệ trong khoảng 0..100!');
+    }
+    if (!Number.isFinite(this.discountAmount) || this.discountAmount < 0) {
+      throw new BadRequestException('Số tiền giảm phải là số hợp lệ >= 0!');
+    }
+    if (!Number.isFinite(this.maxDiscountAmount) || this.maxDiscountAmount < 0) {
+      throw new BadRequestException('Giảm tối đa phải là số hợp lệ >= 0!');
+    }
+    if (!Number.isFinite(this.minOrder) || this.minOrder < 0) {
+      throw new BadRequestException('Đơn hàng tối thiểu phải là số hợp lệ >= 0!');
+    }
+    if (!Number.isFinite(this.maxUses) || this.maxUses < 1) {
+      throw new BadRequestException('Tổng lượt dùng tối đa phải là số nguyên >= 1!');
+    }
+    if (!Number.isFinite(this.maxUsesPerUser) || this.maxUsesPerUser < 1) {
+      throw new BadRequestException('Số lượt dùng mỗi tài khoản phải từ 1 trở lên!');
+    }
+    if (!Number.isFinite(this.usedCount) || this.usedCount < 0) {
+      throw new BadRequestException('Số lượt đã dùng không hợp lệ!');
+    }
+    if (this.expiresAt && Number.isNaN(this.expiresAt.getTime())) {
+      throw new BadRequestException('Ngày hết hạn voucher không hợp lệ!');
+    }
     if (this.discountPercent <= 0 && this.discountAmount <= 0) {
       throw new BadRequestException('Voucher phải có mức giảm giá theo % (> 0%) hoặc số tiền thực tế (> 0đ)!');
     }
-    if (this.maxUsesPerUser < 1) {
-      throw new BadRequestException('Số lượt dùng mỗi tài khoản phải từ 1 trở lên!');
-    }
+  }
+
+  isDeleted() {
+    return Boolean(this.deletedAt);
   }
 
   isValid() {
+    if (this.isDeleted()) return false;
     if (!this.isActive) return false;
     if (this.usedCount >= this.maxUses) return false;
     if (this.expiresAt && this.expiresAt.getTime() < Date.now()) return false;
@@ -82,7 +125,8 @@ class Voucher {
       max_uses_per_user: this.maxUsesPerUser,
       used_count: this.usedCount,
       expires_at: this.expiresAt,
-      is_active: this.isActive ? 1 : 0
+      is_active: this.isActive ? 1 : 0,
+      deleted_at: this.deletedAt
     };
   }
 
@@ -98,7 +142,10 @@ class Voucher {
       maxUsesPerUser: this.maxUsesPerUser,
       usedCount: this.usedCount,
       expiresAt: this.expiresAt ? this.expiresAt.toISOString() : null,
-      isActive: this.isActive
+      isActive: this.isActive,
+      createdAt: this.createdAt ? this.createdAt.toISOString() : null,
+      updatedAt: this.updatedAt ? this.updatedAt.toISOString() : null,
+      deletedAt: this.deletedAt ? this.deletedAt.toISOString() : null
     };
   }
 }

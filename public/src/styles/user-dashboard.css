@@ -1194,6 +1194,54 @@ button .tx-spinner-circular {
   border: 1px solid rgba(255, 214, 10, 0.25);
 }
 
+.tx-type-admin-credit {
+  color: var(--apple-teal);
+  background: rgba(100, 210, 255, 0.12);
+  border: 1px solid rgba(100, 210, 255, 0.25);
+}
+
+.tx-type-admin-debit {
+  color: var(--apple-orange);
+  background: rgba(255, 159, 10, 0.12);
+  border: 1px solid rgba(255, 159, 10, 0.25);
+}
+
+.tx-actor-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  margin-top: 4px;
+  color: var(--text-tertiary);
+}
+
+.tx-actor-meta.is-revealed {
+  color: var(--apple-blue);
+}
+
+.tx-breakdown-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 0.72rem;
+}
+
+.tx-breakdown-cash {
+  color: var(--text-secondary);
+}
+
+.tx-breakdown-bonus {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--apple-green);
+}
+
+.tx-mobile-list {
+  display: none;
+}
+
 /* ==========================================================================
    🤖 RENT SLOT MODAL
    ========================================================================== */
@@ -2797,6 +2845,90 @@ button .tx-spinner-circular {
     align-items: center !important;
     width: 100% !important;
     font-size: 0.8rem !important;
+  }
+
+  /* 9. Transaction History Modal Mobile Cards (< 768px) */
+  .tx-history-modal-dialog {
+    width: 100% !important;
+    height: 88vh !important;
+    max-height: 92vh !important;
+  }
+
+  .tx-history-modal-dialog .modal-body {
+    padding: 12px 14px !important;
+  }
+
+  .tx-filter-bar {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .tx-filter-bar button {
+    flex: 1 1 auto;
+    white-space: nowrap;
+  }
+
+  .tx-table-container {
+    display: none;
+  }
+
+  .tx-mobile-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .tx-mobile-card {
+    background: var(--glass-matrix-bg);
+    border: 1px solid var(--glass-border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .tx-mobile-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .tx-mobile-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .tx-mobile-amount {
+    font-size: 0.92rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .tx-mobile-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 0.82rem;
+  }
+
+  .tx-mobile-card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--glass-border-subtle);
+    font-size: 0.75rem;
+    color: var(--text-tertiary);
+  }
+
+  .tx-mobile-after {
+    font-weight: 600;
+    color: var(--text-secondary);
   }
 }
 

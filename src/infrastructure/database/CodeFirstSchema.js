@@ -14,6 +14,7 @@ const TABLES = {
       role: { type: "ENUM('USER', 'ADMIN')", notNull: true, default: "'USER'" },
       status: { type: "ENUM('ACTIVE', 'INACTIVE', 'BANNED')", notNull: true, default: "'ACTIVE'" },
       balance: { type: 'BIGINT', notNull: true, default: 0 },
+      token_version: { type: 'INT', notNull: true, default: 1 },
       last_login_at: { type: 'DATETIME', null: true },
       created_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' },
       updated_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP' }
@@ -23,7 +24,8 @@ const TABLES = {
       { name: 'idx_users_phone', columns: ['phone'] },
       { name: 'idx_users_role', columns: ['role'] },
       { name: 'idx_users_status', columns: ['status'] },
-      { name: 'idx_users_role_status', columns: ['role', 'status'] }
+      { name: 'idx_users_role_status', columns: ['role', 'status'] },
+      { name: 'idx_users_created_at', columns: ['created_at'] }
     ]
   },
 
@@ -77,7 +79,8 @@ const TABLES = {
       { name: 'idx_proxies_status', columns: ['is_active', 'is_expired'] },
       { name: 'idx_proxies_host_port', columns: ['host', 'port'] },
       { name: 'idx_proxies_status_expires', columns: ['status', 'expires_at'] },
-      { name: 'idx_proxies_external_id', columns: ['external_id'] }
+      { name: 'idx_proxies_external_id', columns: ['external_id'] },
+      { name: 'idx_proxies_tier_status', columns: ['tier', 'status'] }
     ]
   },
 
@@ -101,7 +104,7 @@ const TABLES = {
       pending_reset: { type: 'BOOLEAN', notNull: true, default: 0 },
       rental_expires_at: { type: 'DATETIME', null: true },
       rental_plan: { type: 'VARCHAR(50)', null: true },
-      effective_price_month: { type: 'INT', null: true },
+      effective_price_month: { type: 'BIGINT', null: true },
       farm_settings: { type: 'JSON', null: true },
       diamond_settings: { type: 'JSON', null: true },
       fish_settings: { type: 'JSON', null: true },
@@ -120,11 +123,13 @@ const TABLES = {
       { name: 'idx_accounts_file_server', columns: ['file_id', 'server_id'] },
       { name: 'idx_accounts_rental_expires', columns: ['rental_expires_at'] },
       { name: 'idx_accounts_user_created', columns: ['user_id', 'created_at'] },
-      { name: 'idx_accounts_user_server', columns: ['user_id', 'server_id'] }
+      { name: 'idx_accounts_user_server', columns: ['user_id', 'server_id'] },
+      { name: 'idx_accounts_deleted_expires', columns: ['deleted_at', 'rental_expires_at'] },
+      { name: 'idx_accounts_proxy_deleted', columns: ['proxy_id', 'deleted_at'] }
     ],
     foreignKeys: [
       { name: 'fk_accounts_user', column: 'user_id', refTable: 'users', refColumn: 'id', onDelete: 'SET NULL' },
-      { name: 'fk_accounts_file', column: 'file_id', refTable: 'bot_files', refColumn: 'id', onDelete: 'CASCADE' },
+      { name: 'fk_accounts_file', column: 'file_id', refTable: 'bot_files', refColumn: 'id', onDelete: 'RESTRICT' },
       { name: 'fk_accounts_proxy', column: 'proxy_id', refTable: 'proxies', refColumn: 'id', onDelete: 'SET NULL' }
     ]
   },
@@ -134,28 +139,39 @@ const TABLES = {
     columns: {
       id: { type: 'VARCHAR(50)', primaryKey: true, notNull: true },
       user_id: { type: 'VARCHAR(50)', notNull: true },
+      account_id: { type: 'VARCHAR(50)', null: true },
+      actor_id: { type: 'VARCHAR(50)', null: true },
       order_code: { type: 'BIGINT', null: true },
-      type: { type: "ENUM('TOPUP', 'RENTAL', 'RENEWAL', 'REFUND')", notNull: true, default: "'TOPUP'" },
+      type: { type: "ENUM('TOPUP', 'RENTAL', 'RENEWAL', 'REFUND', 'ADMIN_CREDIT', 'ADMIN_DEBIT')", notNull: true, default: "'TOPUP'" },
       amount: { type: 'BIGINT', notNull: true, default: 0 },
+      cash_amount: { type: 'BIGINT', notNull: true, default: 0 },
+      bonus_amount: { type: 'BIGINT', notNull: true, default: 0 },
       balance_before: { type: 'BIGINT', notNull: true, default: 0 },
       balance_after: { type: 'BIGINT', notNull: true, default: 0 },
       description: { type: 'TEXT', null: true },
       voucher_code: { type: 'VARCHAR(50)', null: true },
+      show_admin_identity: { type: 'BOOLEAN', notNull: true, default: 0 },
+      idempotency_key: { type: 'VARCHAR(100)', null: true },
       status: { type: "ENUM('SUCCESS', 'PENDING', 'FAILED', 'CANCELLED')", notNull: true, default: "'SUCCESS'" },
-      created_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' }
+      created_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' },
+      updated_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP' }
     },
     indexes: [
       { name: 'idx_transactions_user_id', columns: ['user_id'] },
       { name: 'uidx_transactions_order_code', columns: ['order_code'], unique: true },
+      { name: 'uidx_transactions_idempotency_key', columns: ['idempotency_key'], unique: true },
       { name: 'idx_transactions_status', columns: ['status'] },
       { name: 'idx_transactions_type', columns: ['type'] },
       { name: 'idx_transactions_created_at', columns: ['created_at'] },
       { name: 'idx_transactions_user_created', columns: ['user_id', 'created_at'] },
       { name: 'idx_transactions_user_type', columns: ['user_id', 'type'] },
-      { name: 'idx_transactions_user_voucher', columns: ['user_id', 'voucher_code'] }
+      { name: 'idx_transactions_user_voucher', columns: ['user_id', 'voucher_code'] },
+      { name: 'idx_transactions_status_type_created', columns: ['status', 'type', 'created_at'] },
+      { name: 'idx_transactions_account_id', columns: ['account_id'] },
+      { name: 'idx_transactions_actor_id', columns: ['actor_id'] }
     ],
     foreignKeys: [
-      { name: 'fk_transactions_user', column: 'user_id', refTable: 'users', refColumn: 'id', onDelete: 'CASCADE' }
+      { name: 'fk_transactions_user', column: 'user_id', refTable: 'users', refColumn: 'id', onDelete: 'RESTRICT' }
     ]
   },
 
@@ -173,12 +189,15 @@ const TABLES = {
       used_count: { type: 'INT', notNull: true, default: 0 },
       expires_at: { type: 'DATETIME', null: true },
       is_active: { type: 'BOOLEAN', notNull: true, default: 1 },
-      created_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' }
+      created_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' },
+      updated_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP' },
+      deleted_at: { type: 'DATETIME', null: true }
     },
     indexes: [
       { name: 'idx_vouchers_code', columns: ['code'] },
       { name: 'idx_vouchers_active', columns: ['is_active'] },
-      { name: 'idx_vouchers_expires', columns: ['expires_at'] }
+      { name: 'idx_vouchers_expires', columns: ['expires_at'] },
+      { name: 'idx_vouchers_deleted_active', columns: ['deleted_at', 'is_active'] }
     ]
   },
 
@@ -205,7 +224,8 @@ const TABLES = {
     },
     indexes: [
       { name: 'idx_refresh_tokens_user_id', columns: ['user_id'] },
-      { name: 'idx_refresh_tokens_token_hash', columns: ['token_hash'] }
+      { name: 'idx_refresh_tokens_token_hash', columns: ['token_hash'] },
+      { name: 'idx_refresh_tokens_expires_revoked', columns: ['expires_at', 'revoked_at'] }
     ],
     foreignKeys: [
       { name: 'fk_refresh_tokens_user', column: 'user_id', refTable: 'users', refColumn: 'id', onDelete: 'CASCADE' }
@@ -227,7 +247,31 @@ const TABLES = {
     },
     indexes: [
       { name: 'idx_pml_account', columns: ['account_id'] },
-      { name: 'idx_pml_created', columns: ['created_at'] }
+      { name: 'idx_pml_created', columns: ['created_at'] },
+      { name: 'idx_pml_reason_created', columns: ['reason', 'created_at'] }
+    ]
+  },
+
+  audit_logs: {
+    tableName: 'audit_logs',
+    columns: {
+      id: { type: 'VARCHAR(50)', primaryKey: true, notNull: true },
+      actor_id: { type: 'VARCHAR(50)', null: true },
+      actor_email: { type: 'VARCHAR(150)', null: true },
+      actor_role: { type: 'VARCHAR(30)', null: true },
+      action: { type: 'VARCHAR(100)', notNull: true },
+      target_type: { type: 'VARCHAR(50)', null: true },
+      target_id: { type: 'VARCHAR(100)', null: true },
+      before_state: { type: 'JSON', null: true },
+      after_state: { type: 'JSON', null: true },
+      metadata: { type: 'JSON', null: true },
+      ip_address: { type: 'VARCHAR(64)', null: true },
+      created_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' }
+    },
+    indexes: [
+      { name: 'idx_audit_logs_actor_created', columns: ['actor_id', 'created_at'] },
+      { name: 'idx_audit_logs_action_created', columns: ['action', 'created_at'] },
+      { name: 'idx_audit_logs_target', columns: ['target_type', 'target_id'] }
     ]
   }
 };

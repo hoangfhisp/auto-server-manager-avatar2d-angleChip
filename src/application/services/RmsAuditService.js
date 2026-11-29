@@ -9,9 +9,10 @@ const RmsWriter = require('../../infrastructure/storage/RmsWriter');
  * Powered 100% by MySQL Repositories (Database-Driven, zero config.json dependency).
  */
 class RmsAuditService {
-  constructor(settingRepo = null, fileRepo = null) {
+  constructor(settingRepo = null, fileRepo = null, accountRepo = null) {
     this.settingRepo = settingRepo;
     this.fileRepo = fileRepo;
+    this.accountRepo = accountRepo;
     this.logsDir = path.resolve(process.cwd(), 'logs');
     this.errorLogPath = path.join(this.logsDir, 'rms-audit-errors.json');
     this.historyLogPath = path.join(this.logsDir, 'rms-audit-history.log');
@@ -27,8 +28,36 @@ class RmsAuditService {
   }
 
   auditAccount(account) {
-    const targetFileId = account.fileId || 'file_1';
+    const targetFileId = account?.fileId || 'file_1';
+    if (!account) {
+      return {
+        accountId: null,
+        username: '',
+        fileId: targetFileId,
+        timestamp: new Date().toISOString(),
+        isConsistent: true,
+        rmsExists: false,
+        totalMismatches: 0,
+        mismatches: [],
+        rawRms: { exists: false, files: [], decoded: null }
+      };
+    }
+
     const rmsInfo = RmsWriter.inspectRms(account, targetFileId);
+    if (!rmsInfo || !rmsInfo.exists) {
+      return {
+        accountId: account.id,
+        username: account.username,
+        fileId: targetFileId,
+        timestamp: new Date().toISOString(),
+        isConsistent: true,
+        rmsExists: false,
+        totalMismatches: 0,
+        mismatches: [],
+        rawRms: rmsInfo
+      };
+    }
+
     const decoded = rmsInfo.decoded || {};
     const mismatches = [];
 
@@ -49,58 +78,78 @@ class RmsAuditService {
       }
     };
 
-    // 1. Kiểm tra Up Thue (.c)
-    if (account.targetCoins !== undefined) {
-      checkField('Up Thuê', 'targetCoins', 'Mục tiêu Xu', account.targetCoins, decoded.targetCoins);
-    }
-    if (account.upDays !== undefined) {
-      checkField('Up Thuê', 'upDays', 'Số ngày Up', account.upDays, decoded.upDays);
+    // 1. Kiểm tra Up Thue (.c / chip_<user>Data.rs)
+    if (decoded.upThue || decoded.targetCoins !== undefined || decoded.upDays !== undefined) {
+      const rmsTargetCoins = decoded.upThue ? decoded.upThue.targetCoins : decoded.targetCoins;
+      const rmsUpDays = decoded.upThue ? decoded.upThue.upDays : decoded.upDays;
+      if (account.targetCoins !== undefined) {
+        checkField('Up Thuê', 'targetCoins', 'Mục tiêu Xu', account.targetCoins, rmsTargetCoins);
+      }
+      if (account.upDays !== undefined) {
+        checkField('Up Thuê', 'upDays', 'Số ngày Up', account.upDays, rmsUpDays);
+      }
     }
 
-    // 2. Kiểm tra Farm (.f)
-    if (account.farmSettings) {
+    // 2. Kiểm tra Farm (.f / chipFarmSettings.rs)
+    if (decoded.farm && account.farmSettings) {
       const f = account.farmSettings;
-      checkField('Farm', 'mode', 'Chế độ Farm', f.mode, decoded.farm?.mode);
-      checkField('Farm', 'fish', 'Chăm Cá', f.fish, decoded.farm?.fish);
-      checkField('Farm', 'animal', 'Chăm Pet/Gia súc', f.animal, decoded.farm?.animal);
-      checkField('Farm', 'harvestHearts', 'Thu hoạch Tim', f.harvestHearts, decoded.farm?.harvestHearts);
-      checkField('Farm', 'dailyAttendance', 'Điểm danh hằng ngày', f.dailyAttendance, decoded.farm?.dailyAttendance);
-      checkField('Farm', 'deliverOrders', 'Giao Đơn Hàng', f.deliverOrders, decoded.farm?.deliverOrders);
-      checkField('Farm', 'hatchDragon', 'Nuôi Rồng', f.hatchDragon, decoded.farm?.hatchDragon);
-      checkField('Farm', 'trainDragon', 'Luyện Rồng', f.trainDragon, decoded.farm?.trainDragon);
-      checkField('Farm', 'noBuyWithGold', 'Không mua hạt bằng Lượng', f.noBuyWithGold, decoded.farm?.noBuyWithGold);
-      checkField('Farm', 'upgradeStarfruit', 'Nâng cấp Khế', f.upgradeStarfruit, decoded.farm?.upgradeStarfruit);
-      checkField('Farm', 'maxStarfruitLevel', 'Cấp Khế tối đa', f.maxStarfruitLevel, decoded.farm?.maxStarfruitLevel);
-      checkField('Farm', 'sellProducts', 'Bán nông sản ID', f.sellProducts, decoded.farm?.sellProducts);
-      checkField('Farm', 'sellThreshold', 'Ngưỡng bán nông sản', f.sellThreshold, decoded.farm?.sellThreshold);
-      checkField('Farm', 'sellQuantity', 'Số lượng bán', f.sellQuantity, decoded.farm?.sellQuantity);
-      checkField('Farm', 'backupSeeds', 'Hạt giống dự phòng', f.backupSeeds, decoded.farm?.backupSeeds);
-      checkField('Farm', 'replaceSeedThreshold', 'Ngưỡng đổi hạt', f.replaceSeedThreshold, decoded.farm?.replaceSeedThreshold);
-      checkField('Farm', 'backupDishes', 'Món ăn nấu dự phòng', f.backupDishes, decoded.farm?.backupDishes);
+      checkField('Farm', 'mode', 'Chế độ Farm', f.mode, decoded.farm.mode);
+      checkField('Farm', 'fish', 'Chăm Cá', f.fish, decoded.farm.fish);
+      checkField('Farm', 'animal', 'Chăm Pet/Gia súc', f.animal, decoded.farm.animal);
+      checkField('Farm', 'harvestHearts', 'Thu hoạch Tim', f.harvestHearts, decoded.farm.harvestHearts);
+      checkField('Farm', 'dailyAttendance', 'Điểm danh hằng ngày', f.dailyAttendance, decoded.farm.dailyAttendance);
+      checkField('Farm', 'deliverOrders', 'Giao Đơn Hàng', f.deliverOrders, decoded.farm.deliverOrders);
+      checkField('Farm', 'hatchDragon', 'Nuôi Rồng', f.hatchDragon, decoded.farm.hatchDragon);
+      checkField('Farm', 'trainDragon', 'Luyện Rồng', f.trainDragon, decoded.farm.trainDragon);
+      checkField('Farm', 'noBuyWithGold', 'Không mua hạt bằng Lượng', f.noBuyWithGold, decoded.farm.noBuyWithGold);
+      checkField('Farm', 'upgradeStarfruit', 'Nâng cấp Khế', f.upgradeStarfruit, decoded.farm.upgradeStarfruit);
+      checkField('Farm', 'maxStarfruitLevel', 'Cấp Khế tối đa', f.maxStarfruitLevel, decoded.farm.maxStarfruitLevel);
+      checkField('Farm', 'sellProducts', 'Bán nông sản ID', f.sellProducts, decoded.farm.sellProducts);
+      checkField('Farm', 'sellThreshold', 'Ngưỡng bán nông sản', f.sellThreshold, decoded.farm.sellThreshold);
+      checkField('Farm', 'sellQuantity', 'Số lượng bán', f.sellQuantity, decoded.farm.sellQuantity);
+      checkField('Farm', 'backupSeeds', 'Hạt giống dự phòng', f.backupSeeds, decoded.farm.backupSeeds);
+      checkField('Farm', 'replaceSeedThreshold', 'Ngưỡng đổi hạt', f.replaceSeedThreshold, decoded.farm.replaceSeedThreshold);
+      checkField('Farm', 'backupDishes', 'Món ăn nấu dự phòng', f.backupDishes, decoded.farm.backupDishes);
     }
 
-    // 3. Kiểm tra Diamond (.d)
-    if (account.diamondSettings) {
+    // 3. Kiểm tra Diamond (.d / chipDiamondSettings.rs)
+    if (decoded.diamond && account.diamondSettings) {
       const d = account.diamondSettings;
-      checkField('Kim Cương', 'enabled', 'Bật Auto KC', d.enabled, decoded.diamond?.enabled);
-      checkField('Kim Cương', 'minCoins', 'Xu tối thiểu để chơi', d.minCoins, decoded.diamond?.minCoins);
-      checkField('Kim Cương', 'betAmount', 'Mức cược Xu', d.betAmount, decoded.diamond?.betAmount);
+      checkField('Kim Cương', 'sellOreOnFull', 'Bán đá khi đầy rương', d.sellOreOnFull, decoded.diamond.sellOreOnFull);
+      checkField('Kim Cương', 'autoDropKcx', 'Tự vứt KCX', d.autoDropKcx, decoded.diamond.autoDropKcx);
+      checkField('Kim Cương', 'autoDropNhb', 'Tự vứt NHB', d.autoDropNhb, decoded.diamond.autoDropNhb);
+      checkField('Kim Cương', 'autoFarm', 'Tự động về Farm', d.autoFarm, decoded.diamond.autoFarm);
+      checkField('Kim Cương', 'farmIntervalMinutes', 'Chu kỳ về Farm (phút)', d.farmIntervalMinutes, decoded.diamond.farmIntervalMinutes);
+      checkField('Kim Cương', 'harvestOnTime', 'Thu hoạch đúng giờ', d.harvestOnTime, decoded.diamond.harvestOnTime);
+      checkField('Kim Cương', 'priorityOrder', 'Thứ tự ưu tiên đào', d.priorityOrder, decoded.diamond.priorityOrder);
     }
 
-    // 4. Kiểm tra Fish (.s)
-    if (account.fishSettings) {
+    // 4. Kiểm tra Fish (.s / chip_fish_settings.rs)
+    if (decoded.fish && account.fishSettings) {
       const s = account.fishSettings;
-      checkField('Câu Cá', 'enabled', 'Bật Auto Câu Cá', s.enabled, decoded.fish?.enabled);
-      checkField('Câu Cá', 'location', 'Khu vực câu', s.location, decoded.fish?.location);
-      checkField('Câu Cá', 'rodType', 'Loại cần câu', s.rodType, decoded.fish?.rodType);
-      checkField('Câu Cá', 'baitType', 'Loại mồi câu', s.baitType, decoded.fish?.baitType);
+      checkField('Câu Cá', 'mapType', 'Khu vực câu', s.mapType, decoded.fish.mapType);
+      checkField('Câu Cá', 'sellFishType', 'Chế độ bán cá', s.sellFishType, decoded.fish.sellFishType);
+      checkField('Câu Cá', 'autoBuyTicket', 'Tự mua vé câu', s.autoBuyTicket, decoded.fish.autoBuyTicket);
+      checkField('Câu Cá', 'sellKcx', 'Bán KCX', s.sellKcx, decoded.fish.sellKcx);
+      checkField('Câu Cá', 'excludeFish', 'Cá loại trừ', s.excludeFish, decoded.fish.excludeFish);
+      checkField('Câu Cá', 'rodType', 'Loại cần câu', s.rodType, decoded.fish.rodType);
+      checkField('Câu Cá', 'backToFarm', 'Về Farm định kỳ', s.backToFarm, decoded.fish.backToFarm);
+      checkField('Câu Cá', 'farmIntervalMinutes', 'Chu kỳ về Farm (phút)', s.farmIntervalMinutes, decoded.fish.farmIntervalMinutes);
+      checkField('Câu Cá', 'sellKcxThreshold', 'Ngưỡng bán KCX', s.sellKcxThreshold, decoded.fish.sellKcxThreshold);
+      checkField('Câu Cá', 'harvestOnTime', 'Thu hoạch đúng giờ', s.harvestOnTime, decoded.fish.harvestOnTime);
     }
 
-    // 5. Kiểm tra Sell Ore (.o)
-    if (account.sellOreSettings) {
+    // 5. Kiểm tra Sell Ore (.o / JewelSettings.rs)
+    if (decoded.sellOre && account.sellOreSettings) {
       const o = account.sellOreSettings;
-      checkField('Bán Đá', 'enabled', 'Bật Bán Đá/Quặng', o.enabled, decoded.sellOre?.enabled);
-      checkField('Bán Đá', 'ores', 'Danh sách quặng bán', o.ores, decoded.sellOre?.ores);
+      checkField('Bán Đá', 'sellIntervalMinutes', 'Chu kỳ bán đá (phút)', o.sellIntervalMinutes, decoded.sellOre.sellIntervalMinutes);
+      checkField('Bán Đá', 'delayMs', 'Độ trễ bán đá (ms)', o.delayMs, decoded.sellOre.delayMs);
+      checkField('Bán Đá', 'zoneFrom', 'Khu bắt đầu', o.zoneFrom, decoded.sellOre.zoneFrom);
+      checkField('Bán Đá', 'zoneTo', 'Khu kết thúc', o.zoneTo, decoded.sellOre.zoneTo);
+      checkField('Bán Đá', 'resetTimeOnNhb', 'Reset thời gian khi có NHB', o.resetTimeOnNhb, decoded.sellOre.resetTimeOnNhb);
+      checkField('Bán Đá', 'resetTimeOnKcx', 'Reset thời gian khi có KCX', o.resetTimeOnKcx, decoded.sellOre.resetTimeOnKcx);
+      checkField('Bán Đá', 'dropNhbIfFailed', 'Vứt NHB nếu bán lỗi', o.dropNhbIfFailed, decoded.sellOre.dropNhbIfFailed);
+      checkField('Bán Đá', 'dropKcxIfFailed', 'Vứt KCX nếu bán lỗi', o.dropKcxIfFailed, decoded.sellOre.dropKcxIfFailed);
     }
 
     const report = {
@@ -109,6 +158,7 @@ class RmsAuditService {
       fileId: targetFileId,
       timestamp: new Date().toISOString(),
       isConsistent: mismatches.length === 0,
+      rmsExists: true,
       totalMismatches: mismatches.length,
       mismatches,
       rawRms: rmsInfo
@@ -119,6 +169,68 @@ class RmsAuditService {
     }
 
     return report;
+  }
+
+  async auditAllAccounts(accountsInput = null) {
+    let accounts = Array.isArray(accountsInput)
+      ? accountsInput
+      : (this.accountRepo && typeof this.accountRepo.findAll === 'function'
+          ? await this.accountRepo.findAll()
+          : []);
+
+    if (!Array.isArray(accounts)) accounts = [];
+
+    const activeAccounts = accounts.filter((a) => {
+      if (!a || a.deletedAt) return false;
+      if (typeof a.isDeleted === 'function' && a.isDeleted()) return false;
+      return Boolean(a.username && String(a.username).trim() !== '');
+    });
+
+    let auditedWithRmsCount = 0;
+    let skippedNoRmsCount = 0;
+    let consistentCount = 0;
+    let inconsistentCount = 0;
+    let totalMismatches = 0;
+    const inconsistentAccounts = [];
+
+    for (const acc of activeAccounts) {
+      try {
+        const res = this.auditAccount(acc);
+        if (!res.rmsExists) {
+          skippedNoRmsCount++;
+          consistentCount++;
+        } else {
+          auditedWithRmsCount++;
+          if (res.isConsistent) {
+            consistentCount++;
+          } else {
+            inconsistentCount++;
+            totalMismatches += res.totalMismatches;
+            inconsistentAccounts.push({
+              accountId: res.accountId,
+              username: res.username,
+              fileId: res.fileId,
+              totalMismatches: res.totalMismatches,
+              mismatches: res.mismatches
+            });
+          }
+        }
+      } catch (err) {
+        console.warn(`[RmsAuditService] Bỏ qua lỗi kiểm tra tài khoản [${acc?.username || acc?.id}]:`, err.message);
+      }
+    }
+
+    return {
+      checkedAt: new Date().toISOString(),
+      totalAccounts: activeAccounts.length,
+      auditedWithRmsCount,
+      skippedNoRmsCount,
+      consistentCount,
+      inconsistentCount,
+      totalMismatches,
+      inconsistentAccounts,
+      recentErrors: this.getAuditErrors(20)
+    };
   }
 
   logAuditError(report) {

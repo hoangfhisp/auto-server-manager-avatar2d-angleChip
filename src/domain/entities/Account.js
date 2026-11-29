@@ -171,7 +171,7 @@ class Account {
     if (!this.rentalExpiresAt) return 0;
     const remainingMs = Math.max(0, this.rentalExpiresAt.getTime() - now);
     if (remainingMs <= 0) return 0;
-    const effectivePrice = this.effectivePriceMonth || 50000;
+    const effectivePrice = this.effectivePriceMonth ?? 50000;
     return Math.floor((remainingMs / (30 * 86400 * 1000)) * effectivePrice);
   }
 

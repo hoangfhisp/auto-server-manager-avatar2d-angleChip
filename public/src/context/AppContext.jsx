@@ -297,9 +297,35 @@ window.AppProvider = function AppProvider({ children }) {
       setLogs([]);
     }
 
-    const connectSSE = () => {
-      if (sseRef.current) sseRef.current.close();
-      const es = new EventSource('/api/events');
+    let isCancelled = false;
+    let reconnectTimer = null;
+    let botStatusTimer = null;
+
+    const connectSSE = async () => {
+      if (isCancelled) return;
+      if (sseRef.current) {
+        try { sseRef.current.close(); } catch (e) {}
+        sseRef.current = null;
+      }
+
+      let ticket = '';
+      try {
+        const ticketRes = window.systemService && window.systemService.issueSseTicket
+          ? await window.systemService.issueSseTicket()
+          : null;
+        ticket = ticketRes?.ticket || ticketRes?.data?.ticket || '';
+      } catch (err) {
+        ticket = '';
+      }
+
+      if (isCancelled) return;
+      if (!ticket) {
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(connectSSE, 4000);
+        return;
+      }
+
+      const es = new EventSource(`/api/events?ticket=${encodeURIComponent(ticket)}`);
       sseRef.current = es;
 
       es.addEventListener('log', (e) => {
@@ -309,7 +335,6 @@ window.AppProvider = function AppProvider({ children }) {
         } catch (err) { }
       });
 
-      let botStatusTimer = null;
       es.addEventListener('bot-status-changed', () => {
         if (botStatusTimer) clearTimeout(botStatusTimer);
         botStatusTimer = setTimeout(() => {
@@ -327,6 +352,19 @@ window.AppProvider = function AppProvider({ children }) {
         if (isAdmin) {
           fetchProxies();
         }
+      });
+
+      es.addEventListener('balance-updated', (e) => {
+        try {
+          const payload = JSON.parse(e.data);
+          if (!payload) return;
+          if (!payload.userId || String(payload.userId) === String(currentUser.id)) {
+            if (typeof payload.newBalance === 'number') {
+              window.__initialBalance = payload.newBalance;
+            }
+            window.dispatchEvent(new CustomEvent('balance:updated', { detail: payload }));
+          }
+        } catch (err) { }
       });
 
       es.addEventListener('bot-stats', (e) => {
@@ -393,8 +431,14 @@ window.AppProvider = function AppProvider({ children }) {
       });
 
       es.onerror = () => {
-        es.close();
-        setTimeout(connectSSE, 4000);
+        try { es.close(); } catch (err) {}
+        if (sseRef.current === es) {
+          sseRef.current = null;
+        }
+        if (!isCancelled) {
+          if (reconnectTimer) clearTimeout(reconnectTimer);
+          reconnectTimer = setTimeout(connectSSE, 4000);
+        }
       };
     };
 
@@ -420,7 +464,13 @@ window.AppProvider = function AppProvider({ children }) {
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
-      if (sseRef.current) sseRef.current.close();
+      isCancelled = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (botStatusTimer) clearTimeout(botStatusTimer);
+      if (sseRef.current) {
+        try { sseRef.current.close(); } catch (e) {}
+        sseRef.current = null;
+      }
       clearInterval(syncInterval);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
@@ -633,11 +683,11 @@ window.AppProvider = function AppProvider({ children }) {
               <window.Icon name="clock" size={16} /> Thông tin thời gian & Đơn giá:
             </div>
             <div>• Thời gian còn lại: <strong>{timeStr}</strong></div>
-            <div>• Đơn giá gói thực tế: <strong>{effectivePrice.toLocaleString('vi-VN')} đ/tháng</strong></div>
+            <div>• Đơn giá gói thực tế: <strong>{window.formatters.formatMoney(effectivePrice, true)}/tháng</strong></div>
             <div>
               • Phí hủy dịch vụ ({cancelFeePercent}%):{' '}
               <strong className={cancelFeePercent > 0 ? 'plan-refund-fee-danger' : 'plan-refund-fee-free'}>
-                {cancelFeePercent > 0 ? `-${cancelFee.toLocaleString('vi-VN')} đ` : 'Miễn phí (0%)'}
+                {cancelFeePercent > 0 ? `-${window.formatters.formatMoney(cancelFee, true)}` : 'Miễn phí (0%)'}
               </strong>
             </div>
           </div>
@@ -647,14 +697,14 @@ window.AppProvider = function AppProvider({ children }) {
               <div>
                 • Giá trị thời gian dư:{' '}
                 <span className="plan-refund-gross">
-                  {grossRefund.toLocaleString('vi-VN')} đ
+                  {window.formatters.formatMoney(grossRefund, true)}
                 </span>
               </div>
             )}
             <div>
               • TIỀN HOÀN VỀ VÍ THỰC NHẬN:{' '}
               <strong className="plan-refund-net">
-                +{netRefund.toLocaleString('vi-VN')} đ
+                +{window.formatters.formatMoney(netRefund, true)}
               </strong>
             </div>
           </div>
@@ -717,7 +767,7 @@ window.AppProvider = function AppProvider({ children }) {
       const remainingMs = new Date(targetAcc.rentalExpiresAt).getTime() - Date.now();
       if (remainingMs > 0) {
         const remainingDays = Math.max(1, Math.ceil(remainingMs / (24 * 60 * 60 * 1000)));
-        confirmMsg = `⚠️ Nick [${username}] của bạn vẫn còn ${remainingDays} ngày sử dụng! Nếu xóa, bot sẽ dừng chạy và nhả slot Proxy. Bạn vẫn có thể khôi phục lại toàn bộ cấu hình cũ và cộng dồn số ngày còn dư này khi thuê lại nick tại mục Thuê Bot.\n\nBạn có chắc chắn muốn xóa không?`;
+        confirmMsg = `Lưu ý: Nick [${username}] của bạn vẫn còn ${remainingDays} ngày sử dụng! Nếu xóa, bot sẽ dừng chạy và nhả slot Proxy. Bạn vẫn có thể khôi phục lại toàn bộ cấu hình cũ và cộng dồn số ngày còn dư này khi thuê lại nick tại mục Thuê Bot.\n\nBạn có chắc chắn muốn xóa không?`;
       }
     }
 

@@ -1,9 +1,12 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert');
 const BillingUseCase = require('../src/application/use-cases/billing/BillingUseCase');
+const AdminAdjustBalanceUseCase = require('../src/application/use-cases/admin/AdminAdjustBalanceUseCase');
+const BillingController = require('../src/interfaces/http/controllers/BillingController');
 const PayOsService = require('../src/infrastructure/payment/PayOsService');
 const User = require('../src/domain/entities/User');
 const Transaction = require('../src/domain/entities/Transaction');
+const MockFactory = require('./helpers/mockFactory');
 const config = require('../config');
 
 describe('Group C & G: API Contract, Billing & payOS Webhook Test Suite', () => {
@@ -173,6 +176,139 @@ describe('Group C & G: API Contract, Billing & payOS Webhook Test Suite', () => 
       assert.strictEqual(res2.success, true);
       assert.ok(res2.message.includes('trước đó') || res2.message.includes('khác'));
       assert.strictEqual(balance, 240000); // Balance must NOT be credited a second time!
+    });
+
+    it('WEBHOOK-M1-001: fallback update branch (no transactionManager / no claimPendingTransaction) does not throw ReferenceError', async () => {
+      let balance = 10000;
+      let savedUpdate = null;
+      const mockTxRepo = {
+        findByOrderCode: async () => ({
+          id: 'tx-fallback-1',
+          userId: 'u-fb-1',
+          orderCode: 999888777,
+          amount: 50000,
+          status: 'PENDING',
+          description: 'A2A 999888777'
+        }),
+        update: async (id, updates) => {
+          savedUpdate = updates;
+        }
+      };
+      const mockUserRepo = {
+        findById: async () => ({ id: 'u-fb-1', balance }),
+        updateBalance: async (id, delta) => { balance += delta; }
+      };
+      const billing = new BillingUseCase(mockUserRepo, mockTxRepo, null, null, { verifyWebhookSignature: async () => true });
+
+      const res = await billing.handlePayOsWebhook({
+        code: '00',
+        data: { orderCode: 999888777, amount: 50000 },
+        signature: 'sig'
+      });
+      assert.strictEqual(res.success, true);
+      assert.strictEqual(savedUpdate.balanceAfter, balance);
+    });
+  });
+
+  describe('M1 ACID AdminAdjustBalance & BillingController.topup (BILL-M1-001..004)', () => {
+    it('BILL-M1-001: AdminAdjustBalanceUseCase records ADMIN_CREDIT/ADMIN_DEBIT, supports idempotencyKey, and rejects debit exceeding balance without clamping', async () => {
+      const targetUser = new User({ id: 'u-adj-1', email: 'adj@test.local', password: 'h', balance: 50000 });
+      const userRepo = MockFactory.createMockUserRepo([targetUser]);
+      const txRepo = MockFactory.createMockTransactionRepo();
+      const txMgr = MockFactory.createMockTransactionManager();
+      const emitted = [];
+      const sseBus = { broadcast: (ev, data) => emitted.push({ ev, data }) };
+
+      const useCase = new AdminAdjustBalanceUseCase({
+        userRepo,
+        transactionRepo: txRepo,
+        transactionManager: txMgr,
+        sseEventBus: sseBus
+      });
+
+      // 1. Credit 30,000 with revealAdminIdentity & idempotencyKey
+      const creditRes = await useCase.execute({
+        adminUserId: 'admin-1',
+        targetUserId: 'u-adj-1',
+        amount: 30000,
+        reason: 'Bù lỗi hệ thống',
+        revealAdminIdentity: true,
+        idempotencyKey: 'idem-credit-1'
+      });
+      assert.strictEqual(creditRes.balance, 80000);
+      assert.strictEqual(creditRes.transaction.type, 'ADMIN_CREDIT');
+      assert.strictEqual(creditRes.transaction.showAdminIdentity, true);
+      assert.strictEqual(emitted.length, 1);
+      assert.strictEqual(emitted[0].data.newBalance, 80000);
+
+      // 2. Idempotent replay does NOT double credit or re-emit SSE
+      const replayRes = await useCase.execute({
+        adminUserId: 'admin-1',
+        targetUserId: 'u-adj-1',
+        amount: 30000,
+        idempotencyKey: 'idem-credit-1'
+      });
+      assert.strictEqual(replayRes.idempotentReplay, true);
+      assert.strictEqual((await userRepo.findById('u-adj-1')).balance, 80000);
+      assert.strictEqual(emitted.length, 1);
+
+      // 3. Conflicting payload with same idempotencyKey -> 409 ConflictException
+      await assert.rejects(
+        () => useCase.execute({
+          adminUserId: 'admin-1',
+          targetUserId: 'u-adj-1',
+          amount: 40000,
+          idempotencyKey: 'idem-credit-1'
+        }),
+        (err) => err.name === 'ConflictException'
+      );
+
+      // 4. Debit exceeding balance (90,000 > 80,000) -> 400 BadRequestException (no clamp to 0!)
+      await assert.rejects(
+        () => useCase.execute({
+          adminUserId: 'admin-1',
+          targetUserId: 'u-adj-1',
+          amount: -90000,
+          reason: 'Thu hồi sai'
+        }),
+        (err) => err.name === 'BadRequestException'
+      );
+      assert.strictEqual((await userRepo.findById('u-adj-1')).balance, 80000);
+
+      // 5. Valid debit 20,000 -> ADMIN_DEBIT
+      const debitRes = await useCase.execute({
+        adminUserId: 'admin-1',
+        targetUserId: 'u-adj-1',
+        amount: -20000,
+        reason: 'Thu hồi hợp lệ',
+        revealAdminIdentity: false
+      });
+      assert.strictEqual(debitRes.balance, 60000);
+      assert.strictEqual(debitRes.transaction.type, 'ADMIN_DEBIT');
+      assert.strictEqual(debitRes.transaction.showAdminIdentity, false);
+    });
+
+    it('BILL-M1-002: BillingController.topup credits body.userId instead of req.user.sub and rejects missing body.userId', async () => {
+      let creditedUserId = null;
+      const controller = new BillingController({
+        topupBalance: async ({ userId, amount }) => {
+          creditedUserId = userId;
+          return { balance: amount };
+        }
+      }, {});
+
+      let lastStatus = 0;
+      let lastBody = null;
+      const sendJson = (res, code, data) => { lastStatus = code; lastBody = data; };
+
+      // Missing body.userId -> 400
+      await controller.topup({ user: { sub: 'admin-sub' }, headers: {} }, {}, sendJson, async () => ({ amount: 50000 }));
+      assert.strictEqual(lastStatus, 400);
+
+      // With body.userId -> credits target user, not admin-sub
+      await controller.topup({ user: { sub: 'admin-sub' }, headers: {} }, {}, sendJson, async () => ({ userId: 'target-user-99', amount: 50000 }));
+      assert.strictEqual(lastStatus, 200);
+      assert.strictEqual(creditedUserId, 'target-user-99');
     });
   });
 

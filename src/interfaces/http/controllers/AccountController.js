@@ -23,10 +23,16 @@ class AccountController {
     return sendErrorResponse(res, sendJson, err);
   }
 
-  broadcastChange() {
+  broadcastChange(userId = null, extra = {}) {
     if (this.sseEventBus) {
       try {
-        this.sseEventBus.broadcast('bot-status-changed', { timestamp: Date.now() });
+        const payload = { timestamp: Date.now(), ...extra };
+        if (userId) {
+          payload.userId = userId;
+        } else if (!payload.adminOnly) {
+          payload.adminOnly = true;
+        }
+        this.sseEventBus.broadcast('bot-status-changed', payload);
       } catch (e) {}
     }
   }
@@ -158,7 +164,7 @@ class AccountController {
       dto.validate(); // Chặn ngay tầng đầu tiên (Validation layer)
 
       const saved = await this.accountService.saveAccount(dto);
-      this.broadcastChange();
+      this.broadcastChange(saved?.userId || null);
       const resp = ApiResponse.success(saved, 'Đã lưu tài khoản thành công!');
       resp.account = saved;
       return sendJson(res, 200, resp);
@@ -199,7 +205,7 @@ class AccountController {
       if (this.sseEventBus) {
         this.sseEventBus.clearAccountLogs(accountId, existing?.username);
       }
-      this.broadcastChange();
+      this.broadcastChange(existing?.userId || null);
       return sendJson(res, 200, ApiResponse.success(null, 'Đã xóa tài khoản.'));
     } catch (err) {
       return this._sendError(res, sendJson, err);
@@ -221,7 +227,7 @@ class AccountController {
       dto.validate(); // Chặn ngay tầng đầu tiên
 
       const updated = await this.accountService.switchServer(dto.id, dto.newServerId);
-      this.broadcastChange();
+      this.broadcastChange(updated?.userId || null);
       const resp = ApiResponse.success(updated, `Đã chuyển tài khoản [${updated.username}] sang Server [${updated.serverName}]!`);
       resp.account = updated;
       return sendJson(res, 200, resp);
@@ -295,7 +301,7 @@ class AccountController {
         fishSettings: dto.fishSettings,
         sellOreSettings: dto.sellOreSettings
       });
-      this.broadcastChange();
+      this.broadcastChange(updated?.userId || null);
       const resp = ApiResponse.success(updated, `Đã cập nhật cài đặt cho [${updated.username}]!`);
       resp.account = updated;
       return sendJson(res, 200, resp);
@@ -316,57 +322,23 @@ class AccountController {
         throw new BadRequestException('Thiếu ID tài khoản!');
       }
 
+      const existingForReset = await this.accountService.accountRepo.findById(accountId);
       const isActualAdmin = Boolean(req.user && String(req.user.role || '').toUpperCase() === 'ADMIN');
       if (!isActualAdmin) {
         if (!req.user || !req.user.sub) {
           throw new UnauthorizedException('Vui lòng đăng nhập!');
         }
-        const existing = await this.accountService.accountRepo.findById(accountId);
-        if (!existing || existing.userId !== req.user.sub) {
+        if (!existingForReset || existingForReset.userId !== req.user.sub) {
           throw new ForbiddenException('Bạn không có quyền reset tài khoản này!');
         }
-        if (existing.isRentalExpired()) {
+        if (existingForReset.isRentalExpired()) {
           throw new BadRequestException('Tài khoản bot này đã hết hạn thuê! Vui lòng gia hạn để thực hiện thao tác.');
         }
       }
 
       const result = await this.accountService.resetData(accountId);
-      this.broadcastChange();
+      this.broadcastChange(existingForReset?.userId || null);
       return sendJson(res, 200, ApiResponse.success(result, 'Đã reset dữ liệu tài khoản!'));
-    } catch (err) {
-      return this._sendError(res, sendJson, err);
-    }
-  }
-
-  async randomTestRms(req, res, sendJson, parseJsonBody) {
-    try {
-      const isActualAdmin = Boolean(req.user && String(req.user.role || '').toUpperCase() === 'ADMIN');
-      if (!isActualAdmin) {
-        throw new ForbiddenException('Chỉ quản trị viên mới có quyền thao tác trực tiếp với RMS game!');
-      }
-      const body = await parseJsonBody(req);
-      if (!body || !body.id) {
-        throw new BadRequestException('Thiếu ID tài khoản!');
-      }
-      const result = await this.accountService.randomTestRms(body.id, body.rounds || 1);
-      return sendJson(res, 200, ApiResponse.success(result, 'Kiểm thử RMS thành công!'));
-    } catch (err) {
-      return this._sendError(res, sendJson, err);
-    }
-  }
-
-  async restoreOriginalRms(req, res, sendJson, parseJsonBody) {
-    try {
-      const isActualAdmin = Boolean(req.user && String(req.user.role || '').toUpperCase() === 'ADMIN');
-      if (!isActualAdmin) {
-        throw new ForbiddenException('Chỉ quản trị viên mới có quyền thao tác trực tiếp với RMS game!');
-      }
-      const body = await parseJsonBody(req);
-      if (!body || !body.id) {
-        throw new BadRequestException('Thiếu ID tài khoản!');
-      }
-      const result = await this.accountService.restoreOriginalRms(body.id);
-      return sendJson(res, 200, ApiResponse.success(result, 'Đã khôi phục RMS gốc thành công!'));
     } catch (err) {
       return this._sendError(res, sendJson, err);
     }
@@ -419,7 +391,7 @@ class AccountController {
         throw new BadRequestException('Thiếu ID tài khoản!');
       }
       const result = await this.accountService.fixAndSyncRms(body.id);
-      this.broadcastChange();
+      this.broadcastChange(null, { adminOnly: true });
       return sendJson(res, 200, ApiResponse.success(result, 'Sửa RMS và đồng bộ hoàn tất!'));
     } catch (err) {
       return this._sendError(res, sendJson, err);

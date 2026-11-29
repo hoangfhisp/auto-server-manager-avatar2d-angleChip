@@ -50,15 +50,15 @@ class MySqlProxyRepository extends IProxyRepository {
     });
   }
 
-  async findAll() {
-    const db = this._getDb();
+  async findAll(connection = null) {
+    const db = this._getDb(connection);
     const rows = await db.select().from(proxies).orderBy(desc(proxies.createdAt));
     return rows.map(r => this._mapRowToEntity(r));
   }
 
-  async findById(id) {
+  async findById(id, connection = null) {
     if (!id) return null;
-    const db = this._getDb();
+    const db = this._getDb(connection);
     const [row] = await db.select().from(proxies).where(eq(proxies.id, id)).limit(1);
     return this._mapRowToEntity(row);
   }

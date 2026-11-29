@@ -22,7 +22,7 @@ class DatabaseMigrator {
 
     try {
       // 1. Đồng bộ từng bảng theo thứ tự (users, bot_files, proxies trước; accounts, transactions, vouchers, refresh_tokens sau do có FK)
-      const tableKeys = ['users', 'bot_files', 'proxies', 'accounts', 'transactions', 'vouchers', 'system_settings', 'refresh_tokens', 'proxy_migration_logs'];
+      const tableKeys = ['users', 'bot_files', 'proxies', 'accounts', 'transactions', 'vouchers', 'system_settings', 'refresh_tokens', 'proxy_migration_logs', 'audit_logs'];
 
       for (const key of tableKeys) {
         const schema = TABLES[key];
@@ -122,45 +122,153 @@ class DatabaseMigrator {
     console.log(`  + Đã tạo bảng Code-First [${tableName}] thành công.`);
   }
 
-  async alterExistingTable(pool, dbName, schema) {
-    const { tableName, columns, indexes = [] } = schema;
+  _normalizeColumnType(typeStr) {
+    let t = String(typeStr || '').trim().toLowerCase();
+    if (t === 'boolean' || t === 'bool') {
+      return 'tinyint(1)';
+    }
+    if (t.startsWith('enum(')) {
+      t = t.replace(/\s*,\s*/g, ',');
+      return t;
+    }
+    // Strip MySQL display widths on integer types except tinyint(1)
+    if (/^(int|bigint|smallint|mediumint)\(\d+\)$/.test(t)) {
+      t = t.replace(/\(\d+\)$/, '');
+    } else if (/^tinyint\(\d+\)$/.test(t) && t !== 'tinyint(1)') {
+      t = 'tinyint';
+    }
+    return t;
+  }
 
-    // Lấy danh sách cột hiện tại trong DB
+  _buildColumnDefinition(colName, col, includeUnique = false) {
+    let def = `\`${colName}\` ${col.type}`;
+    if (col.notNull) def += ' NOT NULL';
+    if (col.null) def += ' NULL';
+    if (col.default !== undefined) def += ` DEFAULT ${col.default}`;
+    if (col.autoIncrement) def += ' AUTO_INCREMENT';
+    if (includeUnique && col.unique && !col.primaryKey) def += ' UNIQUE';
+    return def;
+  }
+
+  async alterExistingTable(pool, dbName, schema) {
+    const { tableName, columns, indexes = [], foreignKeys = [] } = schema;
+
+    // 1. Lấy metadata cột hiện tại trong DB
     const [existingCols] = await pool.query(
-      `SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+      `SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
       [dbName, tableName]
     );
-    const existingColNames = new Set(existingCols.map(c => c.COLUMN_NAME));
+    const existingColMap = new Map(existingCols.map(c => [c.COLUMN_NAME, c]));
 
-    // Thêm các cột mới chưa có
+    // 2. Thêm các cột mới hoặc MODIFY các cột bị lệch type/nullability (idempotent)
     for (const [colName, col] of Object.entries(columns)) {
-      if (!existingColNames.has(colName)) {
-        let def = `\`${colName}\` ${col.type}`;
-        if (col.notNull) def += ' NOT NULL';
-        if (col.null) def += ' NULL';
-        if (col.default !== undefined) def += ` DEFAULT ${col.default}`;
-        if (col.unique) def += ' UNIQUE';
-
+      const existing = existingColMap.get(colName);
+      if (!existing) {
+        const def = this._buildColumnDefinition(colName, col, true);
         const alterSql = `ALTER TABLE \`${tableName}\` ADD COLUMN ${def}`;
         await pool.query(alterSql);
         console.log(`  + [ALTER TABLE] Đã thêm cột [${colName}] vào bảng [${tableName}].`);
+      } else {
+        const expectedType = this._normalizeColumnType(col.type);
+        const actualType = this._normalizeColumnType(existing.COLUMN_TYPE);
+        const typeMismatch = expectedType !== actualType;
+        const nullMismatch =
+          (col.notNull === true && existing.IS_NULLABLE === 'YES') ||
+          (col.null === true && existing.IS_NULLABLE === 'NO');
+
+        if (typeMismatch || nullMismatch) {
+          // Never include PRIMARY KEY or UNIQUE inside MODIFY COLUMN (prevents duplicate unique indexes in MySQL)
+          const def = this._buildColumnDefinition(colName, col, false);
+          const modifySql = `ALTER TABLE \`${tableName}\` MODIFY COLUMN ${def}`;
+          await pool.query(modifySql);
+          console.log(`  + [MODIFY COLUMN] Đã cập nhật cột [${colName}] trên bảng [${tableName}] (${actualType} -> ${expectedType}).`);
+        }
       }
     }
 
-    // Kiểm tra và bổ sung indexes nếu thiếu
-    const [existingIndexes] = await pool.query(
-      `SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+    // 3. Kiểm tra và bổ sung UNIQUE constraint cho các cột có col.unique === true
+    const [statRows] = await pool.query(
+      `SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME, SEQ_IN_INDEX FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
       [dbName, tableName]
     );
-    const existingIndexNames = new Set(existingIndexes.map(i => i.INDEX_NAME));
+    const existingIndexNames = new Set(statRows.map(i => i.INDEX_NAME));
 
+    const uniqueIndexCols = new Map();
+    for (const row of statRows) {
+      if (Number(row.NON_UNIQUE) === 0) {
+        if (!uniqueIndexCols.has(row.INDEX_NAME)) {
+          uniqueIndexCols.set(row.INDEX_NAME, []);
+        }
+        uniqueIndexCols.get(row.INDEX_NAME).push(row.COLUMN_NAME);
+      }
+    }
+    const singleColUniqueSet = new Set();
+    for (const cols of uniqueIndexCols.values()) {
+      if (cols.length === 1) {
+        singleColUniqueSet.add(cols[0]);
+      }
+    }
+
+    for (const [colName, col] of Object.entries(columns)) {
+      if (col.unique && !col.primaryKey && !singleColUniqueSet.has(colName)) {
+        const uidxName = `uidx_${tableName}_${colName}`;
+        if (!existingIndexNames.has(uidxName)) {
+          await pool.query(`ALTER TABLE \`${tableName}\` ADD UNIQUE INDEX \`${uidxName}\` (\`${colName}\`)`);
+          existingIndexNames.add(uidxName);
+          console.log(`  + [ADD UNIQUE] Đã tạo unique index [${uidxName}] trên bảng [${tableName}].`);
+        }
+      }
+    }
+
+    // 4. Kiểm tra và bổ sung indexes nếu thiếu (chạy trước FK để InnoDB tái sử dụng index)
     for (const idx of indexes) {
       if (!existingIndexNames.has(idx.name)) {
         const cols = idx.columns.map(c => `\`${c}\``).join(', ');
         const indexType = idx.unique ? 'CREATE UNIQUE INDEX' : 'CREATE INDEX';
         const addIdxSql = `${indexType} \`${idx.name}\` ON \`${tableName}\` (${cols})`;
         await pool.query(addIdxSql);
+        existingIndexNames.add(idx.name);
         console.log(`  + [${indexType}] Đã tạo index [${idx.name}] trên bảng [${tableName}].`);
+      }
+    }
+
+    // 5. Kiểm tra và đồng bộ FOREIGN KEY (idempotent, hỗ trợ đổi ON DELETE CASCADE -> RESTRICT)
+    if (foreignKeys.length > 0) {
+      const [fkRows] = await pool.query(
+        `SELECT rc.CONSTRAINT_NAME, rc.DELETE_RULE, kcu.COLUMN_NAME, kcu.REFERENCED_TABLE_NAME, kcu.REFERENCED_COLUMN_NAME
+         FROM information_schema.REFERENTIAL_CONSTRAINTS rc
+         JOIN information_schema.KEY_COLUMN_USAGE kcu
+           ON rc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA
+          AND rc.TABLE_NAME = kcu.TABLE_NAME
+          AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
+         WHERE rc.CONSTRAINT_SCHEMA = ? AND rc.TABLE_NAME = ? AND kcu.REFERENCED_TABLE_NAME IS NOT NULL`,
+        [dbName, tableName]
+      );
+
+      for (const fk of foreignKeys) {
+        const desiredDeleteRule = String(fk.onDelete || 'RESTRICT').toUpperCase();
+        const existingFk = fkRows.find(r => r.CONSTRAINT_NAME === fk.name)
+          || fkRows.find(r => r.COLUMN_NAME === fk.column && r.REFERENCED_TABLE_NAME === fk.refTable);
+
+        if (existingFk) {
+          const matches =
+            existingFk.CONSTRAINT_NAME === fk.name &&
+            existingFk.REFERENCED_TABLE_NAME === fk.refTable &&
+            existingFk.REFERENCED_COLUMN_NAME === fk.refColumn &&
+            String(existingFk.DELETE_RULE || '').toUpperCase() === desiredDeleteRule;
+
+          if (matches) {
+            continue;
+          }
+
+          await pool.query(`ALTER TABLE \`${tableName}\` DROP FOREIGN KEY \`${existingFk.CONSTRAINT_NAME}\``);
+          console.log(`  ~ [DROP FK] Đã gỡ FK cũ [${existingFk.CONSTRAINT_NAME}] (${existingFk.DELETE_RULE}) trên bảng [${tableName}].`);
+        }
+
+        await pool.query(
+          `ALTER TABLE \`${tableName}\` ADD CONSTRAINT \`${fk.name}\` FOREIGN KEY (\`${fk.column}\`) REFERENCES \`${fk.refTable}\`(\`${fk.refColumn}\`) ON DELETE ${desiredDeleteRule}`
+        );
+        console.log(`  + [ADD FK] Đã đồng bộ FK [${fk.name}] ON DELETE ${desiredDeleteRule} trên bảng [${tableName}].`);
       }
     }
   }

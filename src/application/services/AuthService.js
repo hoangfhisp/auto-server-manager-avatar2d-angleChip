@@ -411,8 +411,9 @@ class AuthService {
       throw new BadRequestException(result.message || 'Mã OTP không hợp lệ hoặc đã hết hạn!');
     }
 
-    // Update password
+    // Update password & bump tokenVersion to invalidate existing JWT access tokens
     user.password = hashPassword(newPassword);
+    user.tokenVersion = Number(user.tokenVersion ?? 1) + 1;
     if (user.status === 'INACTIVE') {
       user.status = 'ACTIVE';
     }

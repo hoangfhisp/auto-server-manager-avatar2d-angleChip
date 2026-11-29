@@ -30,10 +30,12 @@
   <link rel="stylesheet" href="src/styles/dialog.css?v=71">
   <link rel="stylesheet" href="src/styles/auth.css?v=4">
   <link rel="stylesheet" href="src/styles/user-dashboard.css?v=29">
+  <link rel="stylesheet" href="src/styles/admin-dashboard.css?v=1">
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <script src="https://unpkg.com/axios@1.7.9/dist/axios.min.js"></script>
+  <script src="vendor/chart.umd.min.js"></script>
 </head>
 
 <body>
@@ -60,10 +62,16 @@
   <script src="src/services/rmsService.js?v=2"></script>
   <script src="src/services/rentalService.js?v=1"></script>
   <script src="src/services/billingService.js?v=2"></script>
+  <script src="src/services/adminBiService.js?v=1"></script>
+  <script src="src/services/adminUserService.js?v=1"></script>
+  <script src="src/services/adminLedgerService.js?v=1"></script>
+  <script src="src/services/adminAuditService.js?v=1"></script>
   <script src="src/api/api.js?v=3"></script>
 
   <!-- Hooks Layer -->
   <script type="text/babel" src="src/hooks/useCapacityLimits.js?v=68"></script>
+  <script type="text/babel" src="src/hooks/useChartTheme.js?v=1"></script>
+  <script type="text/babel" src="src/hooks/useAdminTableState.js?v=1"></script>
 
   <!-- State & Context Layer -->
   <script type="text/babel" src="src/context/AppContext.jsx?v=72"></script>
@@ -113,6 +121,25 @@
   <script type="text/babel" src="src/components/auth/ForgotPasswordForm.jsx?v=4"></script>
   <script type="text/babel" src="src/components/auth/VerifyForgotPasswordForm.jsx?v=4"></script>
   <script type="text/babel" src="src/components/auth/ResetPasswordForm.jsx?v=4"></script>
+
+  <!-- Admin BI & Management Components Layer -->
+  <script type="text/babel" src="src/components/admin/BiChart.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/BiSparkline.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/AdminNavigationBar.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/AdminMobileDrawer.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/BiKpiGrid.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/IntegrationHealthPanel.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/DataQualityTracker.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/AdminFilterBar.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/AdminAdjustBalanceModal.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/AdminUserDetailModal.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/AdminRentalActionModal.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/ReportExportModal.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/AdminOverviewView.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/AdminUsersView.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/AdminTransactionsView.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/AdminDataQualityView.jsx?v=1"></script>
+  <script type="text/babel" src="src/components/admin/AdminAuditLogsView.jsx?v=1"></script>
 
   <!-- Pages Layer (AuthPage, DashboardPage & UserDashboardPage) -->
   <script type="text/babel" src="src/pages/AuthPage.jsx?v=4"></script>

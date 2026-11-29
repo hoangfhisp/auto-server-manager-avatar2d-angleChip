@@ -1684,6 +1684,163 @@ select.rms-rounds-select {
   color: #fff;
 }
 
+.voucher-mobile-list {
+  display: none;
+}
+
+/* Voucher Table & Mobile Cards (< 768px) — must follow base .voucher-* rules */
+@media screen and (max-width: 768px) {
+  .voucher-table-wrapper {
+    max-height: none;
+    border: none;
+    background: transparent;
+    overflow: visible;
+  }
+
+  .voucher-table,
+  .voucher-table tbody,
+  .voucher-table-row,
+  .voucher-td {
+    display: block;
+    width: 100%;
+  }
+
+  .voucher-table thead {
+    display: none;
+  }
+
+  .voucher-table-row {
+    padding: 12px;
+    margin-bottom: 10px;
+    border-radius: var(--radius-sm);
+    background: var(--glass-matrix-bg);
+    border: 1px solid var(--glass-border-subtle);
+  }
+
+  .voucher-td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px dashed var(--glass-border-subtle);
+  }
+
+  .voucher-td:last-child {
+    border-bottom: none;
+    padding-top: 8px;
+  }
+
+  .voucher-td[data-label]::before {
+    content: attr(data-label);
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-tertiary);
+  }
+
+  .voucher-mobile-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .voucher-mobile-card {
+    padding: 12px;
+    border-radius: var(--radius-sm);
+    background: var(--glass-matrix-bg);
+    border: 1px solid var(--glass-border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .voucher-mobile-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .voucher-mobile-card-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+  }
+
+  .voucher-mobile-card-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--glass-border-subtle);
+  }
+}
+
+/* ==========================================================================
+   Settings Modal System Styling (Zero Inline CSS)
+   ========================================================================== */
+.settings-theme-card {
+  margin-bottom: 0;
+}
+
+.settings-theme-label {
+  margin-bottom: 8px;
+}
+
+.settings-theme-segmented {
+  width: 100%;
+}
+
+.settings-theme-segmented .btn {
+  flex: 1;
+}
+
+.checkbox-group label.settings-checkbox-label {
+  font-size: 0.82rem;
+  margin: 0;
+}
+
+.settings-divider {
+  border: none;
+  border-top: 1px solid var(--glass-border-subtle);
+  margin: 2px 0;
+}
+
+.settings-password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.settings-password-input {
+  padding-right: 38px;
+}
+
+.settings-password-toggle {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  outline: none;
+}
+
+.settings-password-toggle.is-visible {
+  color: var(--apple-blue);
+}
+
 /* ==========================================================================
    Account Logs Modal Styling (Zero Inline CSS)
    ========================================================================== */

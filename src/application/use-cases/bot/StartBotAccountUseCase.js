@@ -93,6 +93,7 @@ class StartBotAccountUseCase {
         throw new BadRequestException(`Tài khoản bot [${account.username}] đã hết hạn thuê! Vui lòng gia hạn để tiếp tục chạy.`);
       }
 
+      const ownerUserId = account.userId || null;
       const isCustomerRental = Boolean(account.rentalPlan);
       let proxy = null;
 
@@ -100,13 +101,14 @@ class StartBotAccountUseCase {
       if (this.allocationEngine) {
         const proxyCheck = await this.allocationEngine.ensureHealthyProxyForBot(account, otherRunning);
         if (proxyCheck.changed) {
-          this.sseEventBus?.broadcast?.('proxy-status-changed', { accountId: account.id, proxyId: proxyCheck.proxy?.id });
-          this.sseEventBus?.broadcast?.('bot-status-changed', { accountId: account.id });
+          this.sseEventBus?.broadcast?.('proxy-status-changed', { accountId: account.id, proxyId: proxyCheck.proxy?.id, userId: ownerUserId });
+          this.sseEventBus?.broadcast?.('bot-status-changed', { accountId: account.id, userId: ownerUserId });
           if (proxyCheck.reason && this.sseEventBus?.addLog) {
             this.sseEventBus.addLog({
               type: 'info',
               accountId: account.id,
               username: account.username,
+              userId: ownerUserId,
               text: `🔄 ${proxyCheck.reason}`
             });
           }
@@ -171,22 +173,22 @@ class StartBotAccountUseCase {
     }
 
     botProcess.on('log', (entry) => {
-      this.sseEventBus.addLog(entry);
+      this.sseEventBus.addLog({ ...entry, userId: entry?.userId ?? ownerUserId });
     });
 
     botProcess.on('stats', (data) => {
       this.multiBotManager.processRegistry.update(accountId, { stats: data.stats });
-      this.sseEventBus.broadcast('bot-stats', data);
+      this.sseEventBus.broadcast('bot-stats', { ...data, userId: ownerUserId });
     });
 
     botProcess.on('account-status', (data) => {
       this.multiBotManager.processRegistry.update(accountId, { accountState: data.state });
-      this.sseEventBus.broadcast('bot-account-status', data);
+      this.sseEventBus.broadcast('bot-account-status', { ...data, userId: ownerUserId });
     });
 
     botProcess.on('auto-status', (data) => {
       this.multiBotManager.processRegistry.update(accountId, { autoState: data.autoState });
-      this.sseEventBus.broadcast('bot-auto-status', data);
+      this.sseEventBus.broadcast('bot-auto-status', { ...data, userId: ownerUserId });
       if (data.autoState) {
         if (data.autoState.isRunning && data.autoState.autoType && !data.autoState.subTask) {
           this.multiBotManager.persistAutoState(accountId, data.autoState.autoType).catch(() => {});
@@ -198,7 +200,7 @@ class StartBotAccountUseCase {
 
     botProcess.on('event-status', (data) => {
       this.multiBotManager.processRegistry.update(accountId, { eventState: data.eventState });
-      this.sseEventBus.broadcast('bot-event-status', data);
+      this.sseEventBus.broadcast('bot-event-status', { ...data, userId: ownerUserId });
     });
 
     botProcess.on('proxy-expired', async ({ proxyId, reason }) => {
@@ -210,6 +212,8 @@ class StartBotAccountUseCase {
         timestamp: formatLogTimestamp(),
         type: 'error',
         accountId,
+        username: account.username,
+        userId: ownerUserId,
         text: `❌ Lỗi tiến trình bot: ${errData.error?.message || errData.error}`
       });
     });
@@ -228,6 +232,7 @@ class StartBotAccountUseCase {
       const runningCount = (await this.multiBotManager.getRunningAccounts()).length;
       this.sseEventBus.broadcast('bot-status-changed', {
         accountId: stoppedId,
+        userId: ownerUserId,
         running: false,
         runningCount
       });
@@ -267,6 +272,7 @@ class StartBotAccountUseCase {
         const runningCount = (await this.multiBotManager.getRunningAccounts()).length;
         this.sseEventBus.broadcast('bot-status-changed', {
           accountId,
+          userId: ownerUserId,
           running: true,
           runningCount
         });

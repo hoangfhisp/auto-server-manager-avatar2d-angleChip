@@ -600,6 +600,7 @@ class SingleBotProcess extends EventEmitter {
       type,
       accountId: this.account.id,
       username: this.account.username,
+      userId: this.account.userId || null,
       text: text.trimEnd()
     };
     this.emit('log', logEntry);

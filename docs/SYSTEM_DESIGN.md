@@ -306,3 +306,11 @@ flowchart TD
 1. **Deterministic State Flush**: On `loginUser`, `logoutUser`, and `handleUnauthorized`, all state vectors (`accounts`, `files`, `proxies`, `logs`, `status`) are purged synchronously, eliminating ghost accounts.
 2. **Client-Side Defense-in-Depth**: `UserDashboardPage` applies strict client-side ownership verification (`a.userId === currentUser.id`), preventing any temporary race condition from exposing admin or peer accounts on the user interface.
 3. **Backend Enforcement Barrier**: Every state-mutating endpoint (`start`, `stop`, `auto`, `setup`, `delete`, `reset`) validates `account.userId === req.user.sub` on the server side, returning `HTTP 403 Forbidden` if a non-owner attempts execution.
+
+
+---
+
+## BI, Audit & Frontend Charting Architecture (Updated)
+- **Backend Services**: `BiAnalyticsService`, `InMemoryAnalyticsCache` (TTL 60s, UTC→UTC+7), `AuditLogService`, `DataQualityService`, `ExportReportUseCase` + `CsvFormatter`.
+- **Frontend Charting**: Vendored Chart.js v4.6.2 (`public/vendor/chart.umd.min.js`) wrapped by `BiChart.jsx`, `BiSparkline.jsx`, and `useChartTheme.js`.
+- **Admin Dashboard**: 6-section responsive Admin Dashboard (`admin-dashboard.css`, `admin-bi.css`) with mobile `< 768px` card layouts.

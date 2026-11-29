@@ -86,7 +86,9 @@ window.TransactionHistoryModal = function TransactionHistoryModal({
         }
 
         if (res && res.data) {
-          const newItems = Array.isArray(res.data) ? res.data : (res.data.items || []);
+          const newItems = Array.isArray(res.data)
+            ? res.data
+            : (res.data.items || res.data.transactions || []);
           const pagination = res.data.pagination || {};
           const moreAvailable = pagination.hasMore !== undefined
             ? Boolean(pagination.hasMore)
@@ -195,9 +197,50 @@ window.TransactionHistoryModal = function TransactionHistoryModal({
         return { label: 'Gia Hạn', className: 'tx-status-badge tx-type-renewal' };
       case 'REFUND':
         return { label: 'Hoàn Tiền', className: 'tx-status-badge tx-type-refund' };
+      case 'ADMIN_CREDIT':
+        return { label: 'Admin Cộng Tiền', className: 'tx-status-badge tx-type-admin-credit' };
+      case 'ADMIN_DEBIT':
+        return { label: 'Admin Trừ Tiền', className: 'tx-status-badge tx-type-admin-debit' };
       default:
         return { label: type, className: 'tx-status-badge tx-status-cancelled' };
     }
+  };
+
+  const renderTxExtraMeta = (t) => {
+    const isAdminTx = t.type === 'ADMIN_CREDIT' || t.type === 'ADMIN_DEBIT';
+    const cashAmt = Number(t.cashAmount || 0);
+    const bonusAmt = Number(t.bonusAmount || 0);
+    const showBreakdown = bonusAmt > 0 || (cashAmt > 0 && cashAmt !== Math.abs(Number(t.amount || 0)));
+
+    return (
+      <>
+        {t.voucherCode && (
+          <span className="tx-voucher-badge">
+            Mã voucher: {t.voucherCode}
+          </span>
+        )}
+        {isAdminTx && (
+          <div className={`tx-actor-meta ${t.showAdminIdentity ? 'is-revealed' : 'is-hidden'}`}>
+            <window.Icon name={t.showAdminIdentity ? 'shield-check' : 'shield'} size={12} />
+            <span>
+              {t.showAdminIdentity
+                ? `Thực hiện bởi: ${t.actorEmail || 'Quản trị viên'}`
+                : 'Điều chỉnh bởi: Hệ thống'}
+            </span>
+          </div>
+        )}
+        {showBreakdown && (
+          <div className="tx-breakdown-meta">
+            {cashAmt > 0 && <span className="tx-breakdown-cash">Nạp: {formatMoney(cashAmt)} đ</span>}
+            {bonusAmt > 0 && (
+              <span className="tx-breakdown-bonus">
+                <window.Icon name="gift" size={11} /> +{formatMoney(bonusAmt)} đ thưởng
+              </span>
+            )}
+          </div>
+        )}
+      </>
+    );
   };
 
   const getStatusBadge = (status) => {
@@ -301,11 +344,7 @@ window.TransactionHistoryModal = function TransactionHistoryModal({
                         </td>
                         <td className="tx-td-desc">
                           <div className="tx-desc-text">{t.description || 'Giao dịch hệ thống'}</div>
-                          {t.voucherCode && (
-                            <span className="tx-voucher-badge">
-                              Mã voucher: {t.voucherCode}
-                            </span>
-                          )}
+                          {renderTxExtraMeta(t)}
                         </td>
                         <td className={`tx-td-amount ${isPositive ? 'tx-amount-pos' : 'tx-amount-neg'}`}>
                           {isPositive ? `+${formatMoney(t.amount)}` : formatMoney(t.amount)} đ
@@ -318,6 +357,36 @@ window.TransactionHistoryModal = function TransactionHistoryModal({
                   })}
                 </tbody>
               </table>
+            </div>
+
+            <div className="tx-mobile-list">
+              {transactions.map(t => {
+                const typeBadge = getTypeBadge(t.type);
+                const statusBadge = getStatusBadge(t.status);
+                const isPositive = t.amount > 0;
+                const dateStr = formatDateTime(t.createdAt);
+                return (
+                  <div key={`mob-${t.id}`} className="tx-mobile-card">
+                    <div className="tx-mobile-card-top">
+                      <div className="tx-mobile-badges">
+                        <span className={typeBadge.className}>{typeBadge.label}</span>
+                        <span className={statusBadge.className}>{statusBadge.label}</span>
+                      </div>
+                      <strong className={`tx-mobile-amount ${isPositive ? 'tx-amount-pos' : 'tx-amount-neg'}`}>
+                        {isPositive ? `+${formatMoney(t.amount)}` : formatMoney(t.amount)} đ
+                      </strong>
+                    </div>
+                    <div className="tx-mobile-card-body">
+                      <div className="tx-desc-text">{t.description || 'Giao dịch hệ thống'}</div>
+                      {renderTxExtraMeta(t)}
+                    </div>
+                    <div className="tx-mobile-card-footer">
+                      <span className="tx-mobile-time">{dateStr}</span>
+                      <span className="tx-mobile-after">Số dư: {formatMoney(t.balanceAfter)} đ</span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             {/* Sentinel element observed by IntersectionObserver for proactive social-style feed prefetching */}

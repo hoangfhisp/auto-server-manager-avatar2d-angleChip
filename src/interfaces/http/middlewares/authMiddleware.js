@@ -32,15 +32,27 @@ function createAuthMiddleware(settingRepo, sendJson, userRepo = null) {
       try {
         const decoded = defaultJwtService.verifyAccessToken(token);
 
-        // Security check: Verify user is not BANNED or INACTIVE
+        // Security check: Verify user exists, is ACTIVE, role matches, and tokenVersion matches
         if (userRepo && decoded.sub) {
           const user = await userRepo.findById(decoded.sub);
-          if (!user || user.status === 'BANNED') {
+          if (!user) {
+            sendJson(res, 401, ErrorResponse.message('Phiên đăng nhập không hợp lệ hoặc tài khoản không tồn tại!'));
+            return false;
+          }
+          if (user.status === 'BANNED') {
             sendJson(res, 403, ErrorResponse.message('Tài khoản của bạn đã bị khóa bởi quản trị viên!'));
             return false;
           }
           if (user.status === 'INACTIVE') {
             sendJson(res, 403, ErrorResponse.message('Tài khoản chưa được kích hoạt!'));
+            return false;
+          }
+          if (String(user.role || '').toUpperCase() !== String(decoded.role || '').toUpperCase()) {
+            sendJson(res, 401, ErrorResponse.message('Quyền tài khoản đã thay đổi, vui lòng đăng nhập lại!'));
+            return false;
+          }
+          if (Number(user.tokenVersion ?? 1) !== Number(decoded.tokenVersion ?? 1)) {
+            sendJson(res, 401, ErrorResponse.message('Phiên đăng nhập đã bị thu hồi, vui lòng đăng nhập lại!'));
             return false;
           }
         }
@@ -68,20 +80,7 @@ function createAuthMiddleware(settingRepo, sendJson, userRepo = null) {
       }
     }
 
-    // 3. If password protection is configured in system settings
-    let password = '';
-    if (settingRepo) {
-      try {
-        password = (await settingRepo.get('password')) || '';
-      } catch (e) {}
-    }
-
-    // If no password protection configured in system, allow guest access
-    if (!password) {
-      return true;
-    }
-
-    // 4. Return 401 Unauthorized
+    // 3. Return 401 Unauthorized (Fail-closed: never allow unauthenticated guest access)
     const errorBody = ErrorResponse.message('Vui lòng đăng nhập để tiếp tục!');
     errorBody.requiresAuth = true;
 

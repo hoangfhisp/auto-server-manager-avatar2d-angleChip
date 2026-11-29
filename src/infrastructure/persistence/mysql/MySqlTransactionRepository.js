@@ -1,6 +1,7 @@
 const Transaction = require('../../../domain/entities/Transaction');
 const { transactions } = require('../../database/drizzleSchema');
-const { eq, desc, and, sql, inArray } = require('drizzle-orm');
+const { eq, desc, and, sql, inArray, or, like, gte, lte } = require('drizzle-orm');
+const { DateTimeUtil } = require('../../../shared/utils/dateTime');
 
 /**
  * MySqlTransactionRepository (Infrastructure Layer - Adapter)
@@ -26,15 +27,22 @@ class MySqlTransactionRepository {
     return new Transaction({
       id: row.id,
       userId: row.userId,
+      accountId: row.accountId ?? row.account_id ?? null,
+      actorId: row.actorId ?? row.actor_id ?? null,
       orderCode: row.orderCode,
       type: row.type,
       amount: row.amount,
+      cashAmount: row.cashAmount ?? row.cash_amount ?? 0,
+      bonusAmount: row.bonusAmount ?? row.bonus_amount ?? 0,
       balanceBefore: row.balanceBefore,
       balanceAfter: row.balanceAfter,
       description: row.description,
       voucherCode: row.voucherCode,
+      showAdminIdentity: Boolean(row.showAdminIdentity ?? row.show_admin_identity ?? false),
+      idempotencyKey: row.idempotencyKey ?? row.idempotency_key ?? null,
       status: row.status,
-      createdAt: row.createdAt
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt ?? row.updated_at ?? null
     });
   }
 
@@ -46,13 +54,19 @@ class MySqlTransactionRepository {
     const values = {
       id: entity.id,
       userId: entity.userId,
+      accountId: entity.accountId,
+      actorId: entity.actorId,
       orderCode: entity.orderCode,
       type: entity.type,
       amount: entity.amount,
+      cashAmount: entity.cashAmount,
+      bonusAmount: entity.bonusAmount,
       balanceBefore: entity.balanceBefore,
       balanceAfter: entity.balanceAfter,
       description: entity.description,
       voucherCode: entity.voucherCode,
+      showAdminIdentity: Boolean(entity.showAdminIdentity),
+      idempotencyKey: entity.idempotencyKey,
       status: entity.status,
       createdAt: entity.createdAt || new Date()
     };
@@ -85,16 +99,35 @@ class MySqlTransactionRepository {
     return rows.length > 0 ? this._mapRowToEntity(rows[0]) : null;
   }
 
+  async findByIdempotencyKey(idempotencyKey, connection = null) {
+    if (!idempotencyKey) return null;
+    const cleanKey = String(idempotencyKey).trim();
+    if (!cleanKey) return null;
+    const db = this._getDb(connection);
+    const rows = await db
+      .select()
+      .from(transactions)
+      .where(eq(transactions.idempotencyKey, cleanKey))
+      .limit(1);
+
+    return rows.length > 0 ? this._mapRowToEntity(rows[0]) : null;
+  }
+
   async update(id, updates = {}, connection = null) {
     if (!id) return;
     const db = this._getDb(connection);
     const updateValues = {};
     if (updates.status !== undefined) updateValues.status = updates.status;
     if (updates.amount !== undefined) updateValues.amount = updates.amount;
+    if (updates.cashAmount !== undefined) updateValues.cashAmount = updates.cashAmount;
+    if (updates.bonusAmount !== undefined) updateValues.bonusAmount = updates.bonusAmount;
     if (updates.balanceBefore !== undefined) updateValues.balanceBefore = updates.balanceBefore;
     if (updates.balanceAfter !== undefined) updateValues.balanceAfter = updates.balanceAfter;
     if (updates.description !== undefined) updateValues.description = updates.description;
     if (updates.orderCode !== undefined) updateValues.orderCode = updates.orderCode;
+    if (updates.accountId !== undefined) updateValues.accountId = updates.accountId;
+    if (updates.actorId !== undefined) updateValues.actorId = updates.actorId;
+    if (updates.showAdminIdentity !== undefined) updateValues.showAdminIdentity = Boolean(updates.showAdminIdentity);
 
     await db.update(transactions).set(updateValues).where(eq(transactions.id, id));
   }
@@ -104,17 +137,14 @@ class MySqlTransactionRepository {
    * Prevents race conditions and double crediting between Webhook and Redirect Verify.
    * Returns true if this operation successfully transitioned the transaction, false if already claimed.
    */
-  /**
-   * Atomically claim a pending transaction and transition it to SUCCESS or CANCELLED.
-   * Prevents race conditions and double crediting between Webhook and Redirect Verify.
-   * Returns true if this operation successfully transitioned the transaction, false if already claimed.
-   */
-  async claimPendingTransaction(id, { status = 'SUCCESS', amount, balanceBefore, balanceAfter, description }, connection = null) {
+  async claimPendingTransaction(id, { status = 'SUCCESS', amount, cashAmount, bonusAmount, balanceBefore, balanceAfter, description }, connection = null) {
     if (!id) return false;
     const db = this._getDb(connection);
 
     const updateValues = { status };
     if (amount !== undefined) updateValues.amount = amount;
+    if (cashAmount !== undefined) updateValues.cashAmount = cashAmount;
+    if (bonusAmount !== undefined) updateValues.bonusAmount = bonusAmount;
     if (balanceBefore !== undefined) updateValues.balanceBefore = balanceBefore;
     if (balanceAfter !== undefined) updateValues.balanceAfter = balanceAfter;
     if (description !== undefined) updateValues.description = description;
@@ -189,10 +219,96 @@ class MySqlTransactionRepository {
     return rows.map(r => this._mapRowToEntity(r));
   }
 
-  async countVoucherUsesByUser(userId, voucherCode) {
+  _buildSearchConditions({ type = '', userId = '', status = '', search = '', from = '', to = '' } = {}) {
+    const conditions = [];
+    const cleanType = String(type || '').trim().toUpperCase();
+    if (cleanType && cleanType !== 'ALL') {
+      conditions.push(eq(transactions.type, cleanType));
+    }
+    const cleanUserId = String(userId || '').trim();
+    if (cleanUserId) {
+      conditions.push(eq(transactions.userId, cleanUserId));
+    }
+    const cleanStatus = String(status || '').trim().toUpperCase();
+    if (cleanStatus && cleanStatus !== 'ALL') {
+      conditions.push(eq(transactions.status, cleanStatus));
+    }
+    const cleanSearch = String(search || '').trim();
+    if (cleanSearch) {
+      const kw = `%${cleanSearch}%`;
+      conditions.push(
+        or(
+          like(transactions.id, kw),
+          like(transactions.description, kw),
+          like(transactions.voucherCode, kw),
+          sql`CAST(${transactions.orderCode} AS CHAR) LIKE ${kw}`
+        )
+      );
+    }
+    if (from || to) {
+      const { fromDate, toDate } = DateTimeUtil.parseUtc7Range({ from, to });
+      if (fromDate) conditions.push(gte(transactions.createdAt, fromDate));
+      if (toDate) conditions.push(lte(transactions.createdAt, toDate));
+    }
+    return conditions;
+  }
+
+  async search({ page = 1, limit = 20, type = '', userId = '', status = '', search = '', from = '', to = '' } = {}) {
+    const p = Math.max(1, parseInt(page, 10) || 1);
+    const l = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+    const offset = (p - 1) * l;
+
+    const conditions = this._buildSearchConditions({ type, userId, status, search, from, to });
+    const db = this._getDb();
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const countQuery = db.select({ total: sql`COUNT(*)` }).from(transactions);
+    const [countRow] = whereClause ? await countQuery.where(whereClause) : await countQuery;
+    const total = countRow ? Number(countRow.total) : 0;
+
+    const dataQuery = db.select().from(transactions);
+    const rows = await (whereClause ? dataQuery.where(whereClause) : dataQuery)
+      .orderBy(desc(transactions.createdAt))
+      .limit(l)
+      .offset(offset);
+
+    return {
+      items: rows.map(r => this._mapRowToEntity(r)),
+      total,
+      page: p,
+      limit: l
+    };
+  }
+
+  async getSummary({ type = '', userId = '', status = '', search = '', from = '', to = '' } = {}) {
+    const conditions = this._buildSearchConditions({ type, userId, status, search, from, to });
+    const db = this._getDb();
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const summaryQuery = db.select({
+      totalCount: sql`COUNT(*)`,
+      totalAmount: sql`COALESCE(SUM(${transactions.amount}), 0)`,
+      totalCredit: sql`COALESCE(SUM(CASE WHEN ${transactions.amount} > 0 THEN ${transactions.amount} ELSE 0 END), 0)`,
+      totalDebit: sql`COALESCE(SUM(CASE WHEN ${transactions.amount} < 0 THEN ABS(${transactions.amount}) ELSE 0 END), 0)`,
+      pendingCount: sql`COALESCE(SUM(CASE WHEN ${transactions.status} = 'PENDING' THEN 1 ELSE 0 END), 0)`,
+      successCount: sql`COALESCE(SUM(CASE WHEN ${transactions.status} = 'SUCCESS' THEN 1 ELSE 0 END), 0)`
+    }).from(transactions);
+
+    const [row] = whereClause ? await summaryQuery.where(whereClause) : await summaryQuery;
+    return {
+      totalCount: Number(row?.totalCount || 0),
+      totalAmount: Number(row?.totalAmount || 0),
+      totalCredit: Number(row?.totalCredit || 0),
+      totalDebit: Number(row?.totalDebit || 0),
+      pendingCount: Number(row?.pendingCount || 0),
+      successCount: Number(row?.successCount || 0)
+    };
+  }
+
+  async countVoucherUsesByUser(userId, voucherCode, connection = null) {
     if (!userId || !voucherCode) return 0;
     const cleanCode = String(voucherCode).trim().toUpperCase();
-    const db = this._getDb();
+    const db = this._getDb(connection);
     const [row] = await db
       .select({ count: sql`COUNT(*)` })
       .from(transactions)
