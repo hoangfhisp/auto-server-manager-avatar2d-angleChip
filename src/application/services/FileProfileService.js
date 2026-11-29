@@ -1,6 +1,6 @@
 const BotFile = require('../../domain/entities/BotFile');
 const BotFileMapper = require('../mappers/BotFileMapper');
-const { BadRequestException, NotFoundException } = require('../../domain/errors');
+const { BadRequestException, NotFoundException, ConflictException } = require('../../domain/errors');
 
 /**
  * FileProfileService (Application Layer)
@@ -91,8 +91,43 @@ class FileProfileService {
       throw new BadRequestException('❌ Hệ thống cần giữ lại tối thiểu 1 File!');
     }
 
-    // Stop all running bots belonging to this file first
-    const accsInFile = await this.accountRepo.findByFileId(fileId);
+    const targetFile = await this.fileRepo.findById(fileId);
+    if (!targetFile) {
+      throw new NotFoundException(`Không tìm thấy File/Profile [${fileId}]!`);
+    }
+
+    if (this.settingRepo) {
+      try {
+        const rules = await this.settingRepo.get('rental_allocation_rules');
+        const plans = rules?.plans || {};
+        for (const [planKey, planCfg] of Object.entries(plans)) {
+          if (planCfg && planCfg.defaultFileId === fileId) {
+            throw new ConflictException(`Không thể xóa File [${fileId}] vì đang được cấu hình làm File mặc định cho gói [${planKey}]!`);
+          }
+        }
+      } catch (err) {
+        if (err instanceof ConflictException) throw err;
+      }
+    }
+
+    const accsInFile = typeof this.accountRepo.findByFileId === 'function'
+      ? await this.accountRepo.findByFileId(fileId)
+      : (await this.accountRepo.findAll()).filter(a => a.fileId === fileId && !a.deletedAt);
+
+    const now = Date.now();
+    const hasActiveRental = accsInFile.some(a =>
+      !a.deletedAt && Boolean(a.userId || a.rentalPlan) && a.rentalExpiresAt && new Date(a.rentalExpiresAt).getTime() > now
+    );
+    if (hasActiveRental) {
+      throw new ConflictException(`Không thể xóa File [${fileId}] vì vẫn còn tài khoản đang được khách hàng thuê!`);
+    }
+
+    const hasRunningBot = this.multiBotManager && typeof this.multiBotManager.isAccountRunning === 'function'
+      && accsInFile.some(a => this.multiBotManager.isAccountRunning(a.id));
+    if (hasRunningBot) {
+      throw new ConflictException(`Không thể xóa File [${fileId}] vì đang có bot chạy trong File này!`);
+    }
+
     if (this.multiBotManager) {
       accsInFile.forEach(a => this.multiBotManager.stopAccount(a.id));
     }

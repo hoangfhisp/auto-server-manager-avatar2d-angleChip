@@ -10,11 +10,12 @@ const { sendErrorResponse } = require('../helpers/errorHandler');
  * Automatically wraps responses with standard ApiResponse and maps Custom Exceptions.
  */
 class ProxyController {
-  constructor(proxyService, sseEventBus = null, proxyVnApiClient = null, settingRepo = null) {
+  constructor(proxyService, sseEventBus = null, proxyVnApiClient = null, settingRepo = null, auditLogService = null) {
     this.proxyService = proxyService;
     this.sseEventBus = sseEventBus;
     this.proxyVnApiClient = proxyVnApiClient;
     this.settingRepo = settingRepo;
+    this.auditLogService = auditLogService;
   }
 
   _sendError(res, sendJson, err) {
@@ -24,8 +25,8 @@ class ProxyController {
   broadcastChange() {
     if (this.sseEventBus) {
       try {
-        this.sseEventBus.broadcast('proxy-status-changed', { timestamp: Date.now() });
-        this.sseEventBus.broadcast('bot-status-changed', { timestamp: Date.now() });
+        this.sseEventBus.broadcast('proxy-status-changed', { timestamp: Date.now(), adminOnly: true });
+        this.sseEventBus.broadcast('bot-status-changed', { timestamp: Date.now(), adminOnly: true });
       } catch (e) {}
     }
   }
@@ -158,7 +159,11 @@ class ProxyController {
     try {
       let dbSettings = {};
       if (this.settingRepo) {
-        dbSettings = await this.settingRepo.getCompleteConfig();
+        if (typeof this.settingRepo.getCompleteConfig === 'function') {
+          dbSettings = await this.settingRepo.getCompleteConfig();
+        } else if (typeof this.settingRepo.getAll === 'function') {
+          dbSettings = await this.settingRepo.getAll();
+        }
       }
 
       const isEnabled = dbSettings.proxy_vn_enabled !== undefined
@@ -183,7 +188,7 @@ class ProxyController {
         defaultCategory,
         defaultType,
         defaultPeriod,
-        emergencySlotEnabled: false,
+        emergencySlotEnabled,
         maxSlotsPerIp: 6,
         emergencySlotLimit: 6,
         allocationStrategy: 'Best-Fit 6/6 (Cố định 3 Hoàn Mỹ + 3 Diệu Kỳ)'
@@ -221,7 +226,11 @@ class ProxyController {
       }
 
       if (this.settingRepo && Object.keys(updates).length > 0) {
-        await this.settingRepo.setMany(updates);
+        if (typeof this.settingRepo.setMany === 'function') {
+          await this.settingRepo.setMany(updates);
+        } else if (typeof this.settingRepo.setBatch === 'function') {
+          await this.settingRepo.setBatch(updates);
+        }
       }
 
       // Hot-reload runtime client
@@ -238,6 +247,20 @@ class ProxyController {
         if (updates.proxy_vn_default_type) {
           this.proxyVnApiClient.defaultType = updates.proxy_vn_default_type;
         }
+      }
+
+      if (this.auditLogService && typeof this.auditLogService.log === 'function') {
+        await this.auditLogService.log({
+          actorId: req.user?.sub || null,
+          actorEmail: req.user?.email || null,
+          actorRole: req.user?.role || null,
+          action: 'PROXY_SYSTEM_CONFIG_UPDATED',
+          targetType: 'SYSTEM_SETTING',
+          targetId: 'proxy_system_config',
+          afterState: updates,
+          metadata: { updates, body },
+          ipAddress: req.socket?.remoteAddress || null
+        });
       }
 
       this.broadcastChange();

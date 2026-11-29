@@ -53,6 +53,11 @@ module.exports = function createBillingRoutes(billingController) {
     return billingController.adminAdjustBalance(req, res, helpers.sendJson, helpers.parseJsonBody);
   });
 
+  router.post('/api/billing/adjust-balance', (req, res, helpers) => {
+    if (!adminOnly(req, res, helpers)) return;
+    return billingController.adminAdjustBalance(req, res, helpers.sendJson, helpers.parseJsonBody);
+  });
+
   router.put('/api/billing/admin/topup-settings', (req, res, helpers) => {
     if (!adminOnly(req, res, helpers)) return;
     return billingController.updateTopupSettings(req, res, helpers.sendJson, helpers.parseJsonBody);

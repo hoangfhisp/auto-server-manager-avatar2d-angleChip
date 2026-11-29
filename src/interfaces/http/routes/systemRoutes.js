@@ -33,5 +33,10 @@ module.exports = function createSystemRoutes(systemController) {
     return systemController.getJreProgress(req, res, helpers.sendJson);
   });
 
+  // Short-lived HMAC-SHA256 SSE ticket endpoint (open to any authenticated USER or ADMIN)
+  router.post('/api/events/ticket', (req, res, helpers) => {
+    return systemController.issueSseTicket(req, res, helpers.sendJson);
+  });
+
   return router;
 };

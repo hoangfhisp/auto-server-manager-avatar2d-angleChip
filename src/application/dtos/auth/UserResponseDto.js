@@ -12,6 +12,7 @@ class UserResponseDto {
     this.phone = user.phone;
     this.role = String(user.role || 'user').toLowerCase();
     this.status = String(user.status || 'active').toLowerCase();
+    this.balance = Number(user.balance ?? 0);
     this.lastLoginAt = user.lastLoginAt ? DateTimeUtil.formatIso(user.lastLoginAt) : null;
     this.createdAt = user.createdAt ? DateTimeUtil.formatIso(user.createdAt) : null;
   }

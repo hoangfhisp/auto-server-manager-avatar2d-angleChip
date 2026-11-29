@@ -20,6 +20,10 @@
 
     clearLogs() {
       return http().post('/api/clear-logs', {});
+    },
+
+    issueSseTicket() {
+      return http().post('/api/events/ticket', {});
     }
   };
 

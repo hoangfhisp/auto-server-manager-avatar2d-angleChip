@@ -1,26 +1,31 @@
 const Voucher = require('../../../domain/entities/Voucher');
-const { BadRequestException } = require('../../../domain/errors');
+const { BadRequestException, NotFoundException } = require('../../../domain/errors');
 const config = require('../../../../config');
 const AsyncMutex = require('../../../shared/utils/AsyncMutex');
+const {
+  buildMergedRules,
+  validateAndMergeAllocationRules
+} = require('../../services/RentalAllocationConfigValidator');
 
 /**
  * ManageRentalAllocationsUseCase (Application Layer)
  * Allows Admin to configure bot rental plans, resource allocation policies, and vouchers.
  */
 class ManageRentalAllocationsUseCase {
-  constructor(settingRepo, voucherRepo, fileRepo, proxyRepo, mutex = null) {
+  constructor(settingRepo, voucherRepo, fileRepo, proxyRepo, mutex = null, auditLogService = null) {
     this.settingRepo = settingRepo;
     this.voucherRepo = voucherRepo;
     this.fileRepo = fileRepo;
     this.proxyRepo = proxyRepo;
     this.mutex = mutex || AsyncMutex.globalAllocationMutex || new AsyncMutex('manage-rental-allocations');
+    this.auditLogService = auditLogService;
   }
 
   async getAllocationConfig() {
     let rules = null;
-    try {
-      rules = await this.settingRepo.get('rental_allocation_rules');
-    } catch (e) {}
+    let topupDb = null;
+    try { rules = await this.settingRepo.get('rental_allocation_rules'); } catch (e) {}
+    try { topupDb = await this.settingRepo.get('topup_settings'); } catch (e) {}
 
     const [files, proxies, vouchers] = await Promise.all([
       this.fileRepo.findAll(),
@@ -28,84 +33,8 @@ class ManageRentalAllocationsUseCase {
       this.voucherRepo.findAll()
     ]);
 
-    const defaultRules = {
-      plans: {
-        UPXU: {
-          name: 'Auto Up Kim Cương',
-          priceMonth: 50000,
-          modType: 'UPXU',
-          defaultFileId: 'file_1',
-          desc: 'Gói tự động cày cuốc, đào khoáng sản và bán kim cương',
-          features: ['farm', 'upThue']
-        },
-        FULL: {
-          name: 'Full Auto',
-          priceMonth: 90000,
-          modType: 'CHIPMIX',
-          defaultFileId: 'file_1',
-          desc: 'Gói toàn năng hỗ trợ đầy đủ mọi hoạt động Auto Câu Cá, Đào KC & Farm',
-          features: ['farm', 'fish', 'diamond', 'sellOre', 'upThue']
-        },
-        FISH: {
-          name: 'Auto Câu Cá',
-          priceMonth: 60000,
-          modType: 'FISH',
-          defaultFileId: 'file_1',
-          desc: 'Gói chuyên biệt cho cần thủ, tối ưu hoá thời gian và lợi nhuận câu cá',
-          features: ['fish', 'upThue']
-        }
-      },
-      durationDiscounts: { 1: 0, 3: 10, 6: 20, 12: 30 },
-      topupBonusTiers: [
-        { minAmount: 50000, bonusPercent: 5, desc: 'Nạp từ 50.000đ tặng 5%' },
-        { minAmount: 200000, bonusPercent: 10, desc: 'Nạp từ 200.000đ tặng 10%' },
-        { minAmount: 500000, bonusPercent: 15, desc: 'Nạp từ 500.000đ tặng 15%' },
-        { minAmount: 1000000, bonusPercent: 20, desc: 'Nạp từ 1.000.000đ tặng 20%' }
-      ],
-      topupPresets: [10000, 20000, 50000, 100000, 200000, 500000, 1000000, 2000000],
-      minTopupAmount: 10000,
-      payosConfig: {
-        enabled: false,
-        clientId: '',
-        apiKey: '',
-        checksumKey: '',
-        bankAccount: '',
-        bankName: ''
-      },
-      cancellationFeePercent: 10,
-      minHoldHours: 1,
-      proxyStrategy: 'dynamic_best_fit',
-      serverBalanceStrategy: 'auto_balance'
-    };
-
-    let topupDb = null;
-    try {
-      topupDb = await this.settingRepo.get('topup_settings');
-    } catch (e) {}
-
-    const plansMerged = { ...defaultRules.plans, ...(rules?.plans || {}) };
-    for (const [key, plan] of Object.entries(plansMerged)) {
-      if (!Array.isArray(plan.features)) {
-        if (key === 'FULL') plan.features = ['farm', 'fish', 'diamond', 'sellOre', 'upThue'];
-        else if (key === 'FISH') plan.features = ['fish', 'upThue'];
-        else plan.features = ['farm', 'upThue'];
-      }
-    }
-
-    const mergedRules = {
-      ...defaultRules,
-      ...(rules || {}),
-      plans: plansMerged,
-      durationDiscounts: rules?.durationDiscounts || defaultRules.durationDiscounts,
-      topupBonusTiers: topupDb?.bonusTiers || rules?.topupBonusTiers || defaultRules.topupBonusTiers,
-      topupPresets: topupDb?.presets || rules?.topupPresets || defaultRules.topupPresets,
-      minTopupAmount: topupDb?.minAmount || rules?.minTopupAmount || defaultRules.minTopupAmount,
-      cancellationFeePercent: rules?.cancellationFeePercent !== undefined ? rules.cancellationFeePercent : defaultRules.cancellationFeePercent,
-      minHoldHours: rules?.minHoldHours !== undefined ? rules.minHoldHours : defaultRules.minHoldHours,
-      payosConfig: { ...defaultRules.payosConfig, ...(rules?.payosConfig || {}) },
-      proxyStrategy: 'dynamic_best_fit',
-      serverBalanceStrategy: 'auto_balance'
-    };
+    const mergedRules = buildMergedRules(rules || {}, topupDb);
+    const activeVouchers = (vouchers || []).filter(v => !v.deletedAt);
 
     return {
       rules: mergedRules,
@@ -127,86 +56,146 @@ class ManageRentalAllocationsUseCase {
       },
       availableFiles: files.map(f => ({ id: f.id, name: f.name, modType: f.modType })),
       availableProxies: proxies.map(p => ({ id: p.id, name: p.name, host: p.host })),
-      vouchers: vouchers.map(v => v.toPublicJson())
+      vouchers: activeVouchers.map(v => v.toPublicJson())
     };
   }
 
-  async updateAllocationRules(newRules) {
+  async updateAllocationRules(newRules, actor = null) {
     if (this.mutex) {
-      return this.mutex.runExclusive(async () => {
-        return this._updateAllocationRulesInternal(newRules);
-      });
+      return this.mutex.runExclusive(async () => this._updateAllocationRulesInternal(newRules, actor));
     }
-    return this._updateAllocationRulesInternal(newRules);
+    return this._updateAllocationRulesInternal(newRules, actor);
   }
 
-  async _updateAllocationRulesInternal(newRules) {
-    if (!newRules || typeof newRules !== 'object') {
-      throw new BadRequestException('Dữ liệu cấu hình không hợp lệ!');
-    }
-    await this.settingRepo.set('rental_allocation_rules', newRules, 'Cấu hình bảng giá và quy tắc phân bổ bot tự động');
+  async _updateAllocationRulesInternal(newRules, actor = null) {
+    let beforeState = null;
+    try { beforeState = await this.settingRepo.get('rental_allocation_rules'); } catch (e) {}
 
-    // Đồng bộ cấu hình topup_settings vào DB
-    if (newRules.topupPresets || newRules.topupBonusTiers || newRules.minTopupAmount) {
+    const sanitizedMerged = await validateAndMergeAllocationRules(newRules, beforeState || {}, this.fileRepo);
+    await this.settingRepo.set('rental_allocation_rules', sanitizedMerged, 'Cấu hình bảng giá và quy tắc phân bổ bot tự động');
+
+    const hasTopupChange =
+      newRules.topupPresets !== undefined ||
+      newRules.topupBonusTiers !== undefined ||
+      newRules.minTopupAmount !== undefined;
+
+    if (hasTopupChange) {
+      let currentTopup = {};
+      try { currentTopup = (await this.settingRepo.get('topup_settings')) || {}; } catch (e) {}
       const topupSettings = {
-        presets: Array.isArray(newRules.topupPresets) ? newRules.topupPresets.map(Number) : [10000, 20000, 50000, 100000, 200000, 500000, 1000000, 2000000],
-        bonusTiers: Array.isArray(newRules.topupBonusTiers) ? newRules.topupBonusTiers : [],
-        minAmount: Number(newRules.minTopupAmount || 10000)
+        ...currentTopup,
+        presets: newRules.topupPresets !== undefined ? sanitizedMerged.topupPresets : (currentTopup.presets ?? sanitizedMerged.topupPresets),
+        bonusTiers: newRules.topupBonusTiers !== undefined ? sanitizedMerged.topupBonusTiers : (currentTopup.bonusTiers ?? sanitizedMerged.topupBonusTiers),
+        minAmount: newRules.minTopupAmount !== undefined ? sanitizedMerged.minTopupAmount : (currentTopup.minAmount ?? sanitizedMerged.minTopupAmount)
       };
       await this.settingRepo.set('topup_settings', topupSettings, 'Cấu hình mệnh giá nạp tiền và tỷ lệ thưởng nạp');
     }
 
-    return newRules;
+    await this._writeAudit(actor, 'RENTAL_ALLOCATIONS_UPDATED', 'SYSTEM_SETTING', 'rental_allocation_rules', beforeState, sanitizedMerged, {
+      updatedKeys: Object.keys(newRules),
+      payload: sanitizedMerged
+    });
+
+    return sanitizedMerged;
   }
 
-  async createVoucher(voucherData) {
+  async createVoucher(voucherData, actor = null) {
+    if (!voucherData || typeof voucherData !== 'object' || Array.isArray(voucherData)) {
+      throw new BadRequestException('Dữ liệu voucher không hợp lệ!');
+    }
     const v = new Voucher(voucherData);
     v.validate();
-    const existing = await this.voucherRepo.findByCode(v.code);
+    const existing = await this.voucherRepo.findByCode(v.code, true);
     if (existing) {
-      throw new BadRequestException(`Mã voucher [${v.code}] đã tồn tại!`);
+      throw new BadRequestException(
+        existing.deletedAt
+          ? `Mã voucher [${v.code}] đã từng tồn tại và đang được lưu trữ!`
+          : `Mã voucher [${v.code}] đã tồn tại!`
+      );
     }
-    return this.voucherRepo.save(v);
+    const saved = await this.voucherRepo.save(v);
+    await this._writeAudit(actor, 'VOUCHER_CREATED', 'VOUCHER', v.code, null, typeof saved?.toPublicJson === 'function' ? saved.toPublicJson() : saved);
+    return saved;
   }
 
-  async updateVoucher(code, voucherData) {
+  async updateVoucher(code, voucherData, actor = null) {
     if (!code) throw new BadRequestException('Mã voucher không hợp lệ!');
+    if (!voucherData || typeof voucherData !== 'object' || Array.isArray(voucherData)) {
+      throw new BadRequestException('Dữ liệu cập nhật voucher không hợp lệ!');
+    }
     const existing = await this.voucherRepo.findByCode(code);
-    if (!existing) {
+    if (!existing || existing.deletedAt) {
       throw new BadRequestException(`Mã voucher [${code}] không tồn tại!`);
     }
+    const beforeState = typeof existing.toPublicJson === 'function' ? existing.toPublicJson() : { ...existing };
 
-    if (voucherData.discountPercent !== undefined) {
-      existing.discountPercent = Math.min(100, Math.max(0, parseInt(voucherData.discountPercent || 0, 10)));
-    }
-    if (voucherData.discountAmount !== undefined) {
-      existing.discountAmount = Math.max(0, parseInt(voucherData.discountAmount || 0, 10));
-    }
-    if (voucherData.maxDiscountAmount !== undefined) {
-      existing.maxDiscountAmount = Math.max(0, parseInt(voucherData.maxDiscountAmount || 0, 10));
-    }
-    if (voucherData.minOrder !== undefined) {
-      existing.minOrder = Math.max(0, parseInt(voucherData.minOrder || 0, 10));
-    }
-    if (voucherData.maxUses !== undefined) {
-      existing.maxUses = Math.max(1, parseInt(voucherData.maxUses || 100, 10));
-    }
-    if (voucherData.maxUsesPerUser !== undefined) {
-      existing.maxUsesPerUser = Math.max(1, parseInt(voucherData.maxUsesPerUser || 1, 10));
-    }
-    if (voucherData.isActive !== undefined) {
-      existing.isActive = Boolean(voucherData.isActive);
-    }
-    if (voucherData.expiresAt !== undefined) {
-      existing.expiresAt = voucherData.expiresAt ? new Date(voucherData.expiresAt) : null;
-    }
+    const rawMaxDisc = voucherData.maxDiscountAmount !== undefined ? voucherData.maxDiscountAmount : voucherData.maxDiscount;
+    const rawMinOrder = voucherData.minOrder !== undefined ? voucherData.minOrder : voucherData.minOrderAmount;
+    const candidate = new Voucher({
+      id: existing.id,
+      code: existing.code,
+      discountPercent: voucherData.discountPercent !== undefined ? voucherData.discountPercent : existing.discountPercent,
+      discountAmount: voucherData.discountAmount !== undefined ? voucherData.discountAmount : existing.discountAmount,
+      maxDiscountAmount: rawMaxDisc !== undefined ? rawMaxDisc : existing.maxDiscountAmount,
+      minOrder: rawMinOrder !== undefined ? rawMinOrder : existing.minOrder,
+      maxUses: voucherData.maxUses !== undefined ? voucherData.maxUses : existing.maxUses,
+      maxUsesPerUser: voucherData.maxUsesPerUser !== undefined ? voucherData.maxUsesPerUser : existing.maxUsesPerUser,
+      usedCount: existing.usedCount,
+      isActive: voucherData.isActive !== undefined ? Boolean(voucherData.isActive) : existing.isActive,
+      expiresAt: voucherData.expiresAt !== undefined ? (voucherData.expiresAt ? new Date(voucherData.expiresAt) : null) : existing.expiresAt,
+      createdAt: existing.createdAt,
+      updatedAt: new Date(),
+      deletedAt: existing.deletedAt
+    });
+    candidate.validate();
 
-    existing.validate();
-    return this.voucherRepo.save(existing);
+    const saved = await this.voucherRepo.save(candidate);
+    await this._writeAudit(actor, 'VOUCHER_UPDATED', 'VOUCHER', candidate.code, beforeState, typeof saved?.toPublicJson === 'function' ? saved.toPublicJson() : saved);
+    return saved;
   }
 
-  async deleteVoucher(code) {
-    return this.voucherRepo.delete(code);
+  async deleteVoucher(code, actor = null) {
+    const cleanCode = String(code || '').trim().toUpperCase();
+    if (!cleanCode) throw new BadRequestException('Mã voucher không hợp lệ!');
+    const existing = await this.voucherRepo.findByCode(cleanCode, true);
+    if (!existing || existing.deletedAt) throw new NotFoundException(`Mã voucher [${cleanCode}] không tồn tại!`);
+
+    const beforeState = typeof existing.toPublicJson === 'function' ? existing.toPublicJson() : { ...existing };
+    const usedCount = Number(existing.usedCount ?? 0);
+
+    if (usedCount > 0) {
+      if (typeof this.voucherRepo.softArchive === 'function') {
+        await this.voucherRepo.softArchive(cleanCode);
+      } else {
+        existing.isActive = false;
+        existing.deletedAt = new Date();
+        await this.voucherRepo.save(existing);
+      }
+      await this._writeAudit(actor, 'VOUCHER_ARCHIVED', 'VOUCHER', cleanCode, beforeState, { ...beforeState, isActive: false, deletedAt: new Date().toISOString() }, { usedCount });
+      return { archived: true, deleted: false, code: cleanCode };
+    }
+
+    await this.voucherRepo.delete(cleanCode);
+    await this._writeAudit(actor, 'VOUCHER_DELETED', 'VOUCHER', cleanCode, beforeState, null, { usedCount: 0 });
+    return { archived: false, deleted: true, code: cleanCode };
+  }
+
+  async _writeAudit(actor, action, targetType, targetId, beforeState, afterState, metadata = null) {
+    if (!this.auditLogService || typeof this.auditLogService.log !== 'function') return;
+    try {
+      await this.auditLogService.log({
+        actorId: actor?.actorId || null,
+        actorEmail: actor?.actorEmail || null,
+        actorRole: actor?.actorRole || null,
+        action,
+        targetType,
+        targetId,
+        beforeState,
+        afterState,
+        metadata,
+        ipAddress: actor?.ipAddress || null
+      });
+    } catch (e) {}
   }
 }
 

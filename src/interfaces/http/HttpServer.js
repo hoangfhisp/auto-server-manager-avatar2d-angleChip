@@ -1,4 +1,5 @@
 const http = require('http');
+const crypto = require('crypto');
 const url = require('url');
 const path = require('path');
 const fs = require('fs');
@@ -6,6 +7,8 @@ const config = require('../../../config');
 
 // Infrastructure & Persistence
 const SseEventBus = require('../../infrastructure/logging/SseEventBus');
+const { defaultJwtService } = require('../../infrastructure/security/JwtService');
+const ErrorResponse = require('../../application/dtos/common/ErrorResponse');
 const { defaultPool } = require('../../infrastructure/database/MySqlConnectionPool');
 const TransactionManager = require('../../infrastructure/database/TransactionManager');
 const DatabaseMigrator = require('../../infrastructure/database/DatabaseMigrator');
@@ -19,7 +22,13 @@ const MySqlSystemSettingRepository = require('../../infrastructure/persistence/m
 const MySqlRefreshTokenRepository = require('../../infrastructure/persistence/mysql/MySqlRefreshTokenRepository');
 const MySqlTransactionRepository = require('../../infrastructure/persistence/mysql/MySqlTransactionRepository');
 const MySqlVoucherRepository = require('../../infrastructure/persistence/mysql/MySqlVoucherRepository');
+const MySqlAuditLogRepository = require('../../infrastructure/persistence/mysql/MySqlAuditLogRepository');
+const MySqlProxyMigrationLogRepository = require('../../infrastructure/persistence/mysql/MySqlProxyMigrationLogRepository');
+const MySqlDataQualityRepository = require('../../infrastructure/persistence/mysql/MySqlDataQualityRepository');
+const MySqlAnalyticsRepository = require('../../infrastructure/persistence/mysql/MySqlAnalyticsRepository');
+const CsvFormatter = require('../../infrastructure/export/CsvFormatter');
 const PayOsService = require('../../infrastructure/payment/PayOsService');
+const { defaultEmailService } = require('../../infrastructure/email/EmailService');
 
 // Application Services
 const MultiBotManager = require('../../application/services/MultiBotManager');
@@ -29,6 +38,11 @@ const FileProfileService = require('../../application/services/FileProfileServic
 const ProxyService = require('../../application/services/ProxyService');
 const ResourceAllocationEngine = require('../../application/services/ResourceAllocationEngine');
 const ProxyLifecycleCron = require('../../application/services/ProxyLifecycleCron');
+const AuditLogService = require('../../application/services/AuditLogService');
+const RmsAuditService = require('../../application/services/RmsAuditService');
+const DataQualityService = require('../../application/services/DataQualityService');
+const InMemoryAnalyticsCache = require('../../application/services/InMemoryAnalyticsCache');
+const BiAnalyticsService = require('../../application/services/BiAnalyticsService');
 const ProxyVnApiClient = require('../../infrastructure/network/ProxyVnApiClient');
 const AsyncMutex = require('../../shared/utils/AsyncMutex');
 
@@ -37,6 +51,13 @@ const RentSlotUseCase = require('../../application/use-cases/rental/RentSlotUseC
 const CancelSlotUseCase = require('../../application/use-cases/rental/CancelSlotUseCase');
 const BillingUseCase = require('../../application/use-cases/billing/BillingUseCase');
 const ManageRentalAllocationsUseCase = require('../../application/use-cases/admin/ManageRentalAllocationsUseCase');
+const AdminAdjustBalanceUseCase = require('../../application/use-cases/admin/AdminAdjustBalanceUseCase');
+const GetBiOverviewUseCase = require('../../application/use-cases/admin/GetBiOverviewUseCase');
+const GetBiAnalyticsUseCase = require('../../application/use-cases/admin/GetBiAnalyticsUseCase');
+const ExportReportUseCase = require('../../application/use-cases/admin/ExportReportUseCase');
+const AdminUserManagementUseCase = require('../../application/use-cases/admin/AdminUserManagementUseCase');
+const AdminTransactionUseCase = require('../../application/use-cases/admin/AdminTransactionUseCase');
+const AdminRentalManagementUseCase = require('../../application/use-cases/admin/AdminRentalManagementUseCase');
 
 // Interface Controllers
 const AuthController = require('./controllers/AuthController');
@@ -48,6 +69,11 @@ const SystemController = require('./controllers/SystemController');
 const RentalController = require('./controllers/RentalController');
 const BillingController = require('./controllers/BillingController');
 const AdminAllocationController = require('./controllers/AdminAllocationController');
+const AdminAuditController = require('./controllers/AdminAuditController');
+const AdminDataQualityController = require('./controllers/AdminDataQualityController');
+const AdminBiController = require('./controllers/AdminBiController');
+const AdminUserController = require('./controllers/AdminUserController');
+const AdminBillingController = require('./controllers/AdminBillingController');
 const { createHttpAccessLogger } = require('./middlewares/HttpAccessLogger');
 const { LoggerFactory } = require('../../infrastructure/logging/Logger');
 
@@ -64,6 +90,11 @@ const createSystemRoutes = require('./routes/systemRoutes');
 const createRentalRoutes = require('./routes/rentalRoutes');
 const createBillingRoutes = require('./routes/billingRoutes');
 const createAdminAllocationRoutes = require('./routes/adminAllocationRoutes');
+const createAdminAuditRoutes = require('./routes/adminAuditRoutes');
+const createAdminDataQualityRoutes = require('./routes/adminDataQualityRoutes');
+const createAdminBiRoutes = require('./routes/adminBiRoutes');
+const createAdminUserRoutes = require('./routes/adminUserRoutes');
+const createAdminBillingRoutes = require('./routes/adminBillingRoutes');
 const { corsMiddleware, createAuthMiddleware, parseJsonBody } = require('./middlewares');
 
 const MIME_TYPES = {
@@ -105,8 +136,27 @@ class HttpServer {
     this.refreshTokenRepo = options.refreshTokenRepo || new MySqlRefreshTokenRepository(this.dbPool, this.drizzleDb);
     this.transactionRepo = options.transactionRepo || new MySqlTransactionRepository(this.dbPool, this.drizzleDb);
     this.voucherRepo = options.voucherRepo || new MySqlVoucherRepository(this.dbPool, this.drizzleDb);
+    this.auditLogRepo = options.auditLogRepo || new MySqlAuditLogRepository(this.dbPool, this.drizzleDb);
+    this.proxyMigrationLogRepo = options.proxyMigrationLogRepo || new MySqlProxyMigrationLogRepository(this.dbPool, this.drizzleDb);
+    this.dataQualityRepo = options.dataQualityRepo || new MySqlDataQualityRepository(this.dbPool, this.drizzleDb, {
+      accountRepo: this.accountRepo,
+      proxyRepo: this.proxyRepo,
+      userRepo: this.userRepo,
+      transactionRepo: this.transactionRepo
+    });
+    this.analyticsRepo = options.analyticsRepo || new MySqlAnalyticsRepository(this.dbPool, this.drizzleDb, {
+      accountRepo: this.accountRepo,
+      proxyRepo: this.proxyRepo,
+      userRepo: this.userRepo,
+      transactionRepo: this.transactionRepo,
+      voucherRepo: this.voucherRepo,
+      proxyMigrationLogRepo: this.proxyMigrationLogRepo
+    });
+    this.csvFormatter = options.csvFormatter || new CsvFormatter();
 
     // Application Services (100% Database-Driven)
+    this.emailService = options.emailService || defaultEmailService;
+    this.auditLogService = options.auditLogService || new AuditLogService(this.auditLogRepo);
     this.multiBotManager = options.multiBotManager || new MultiBotManager(
       this.accountRepo,
       this.fileRepo,
@@ -114,14 +164,15 @@ class HttpServer {
       this.settingRepo,
       this.sseEventBus
     );
-    this.authService = options.authService || new AuthService(this.userRepo, undefined, undefined, options.emailService, this.refreshTokenRepo);
+    this.authService = options.authService || new AuthService(this.userRepo, undefined, undefined, this.emailService, this.refreshTokenRepo);
     this.accountService = options.accountService || new AccountService(
       this.accountRepo,
       this.fileRepo,
       this.proxyRepo,
       this.settingRepo,
       this.multiBotManager,
-      this.userRepo
+      this.userRepo,
+      this.proxyMigrationLogRepo
     );
     this.fileProfileService = options.fileProfileService || new FileProfileService(
       this.fileRepo,
@@ -135,7 +186,8 @@ class HttpServer {
       this.accountRepo,
       this.multiBotManager,
       this.sseEventBus,
-      this.transactionManager
+      this.transactionManager,
+      this.proxyMigrationLogRepo
     );
     this.allocationMutex = options.allocationMutex || AsyncMutex.globalAllocationMutex;
     this.proxyVnApiClient = options.proxyVnApiClient || new ProxyVnApiClient(config.proxyVn);
@@ -161,7 +213,15 @@ class HttpServer {
       sseEventBus: this.sseEventBus,
       dbPool: this.dbPool,
       mutex: this.allocationMutex,
-      settingRepo: this.settingRepo
+      settingRepo: this.settingRepo,
+      proxyMigrationLogRepo: this.proxyMigrationLogRepo
+    });
+    this.rmsAuditService = options.rmsAuditService || new RmsAuditService(this.settingRepo, this.fileRepo, this.accountRepo);
+    this.dataQualityService = options.dataQualityService || new DataQualityService({
+      dataQualityRepo: this.dataQualityRepo,
+      rmsAuditService: this.rmsAuditService,
+      auditLogService: this.auditLogService,
+      accountRepo: this.accountRepo
     });
 
     // Use Cases
@@ -174,9 +234,18 @@ class HttpServer {
       this.settingRepo,
       this.allocationMutex,
       this.multiBotManager,
-      this.proxyRepo
+      this.proxyRepo,
+      this.transactionManager,
+      this.proxyMigrationLogRepo
     );
     this.payOsService = options.payOsService || new PayOsService(this.settingRepo);
+    this.adminAdjustBalanceUseCase = options.adminAdjustBalanceUseCase || new AdminAdjustBalanceUseCase({
+      userRepo: this.userRepo,
+      transactionRepo: this.transactionRepo,
+      transactionManager: this.transactionManager,
+      sseEventBus: this.sseEventBus,
+      auditLogService: this.auditLogService
+    });
     this.billingUseCase = options.billingUseCase || new BillingUseCase(
       this.userRepo,
       this.transactionRepo,
@@ -184,14 +253,18 @@ class HttpServer {
       this.settingRepo,
       this.payOsService,
       this.sseEventBus,
-      this.transactionManager
+      this.transactionManager,
+      this.adminAdjustBalanceUseCase,
+      this.auditLogService,
+      this.allocationMutex
     );
     this.manageAllocationUseCase = options.manageAllocationUseCase || new ManageRentalAllocationsUseCase(
       this.settingRepo,
       this.voucherRepo,
       this.fileRepo,
       this.proxyRepo,
-      this.allocationMutex
+      this.allocationMutex,
+      this.auditLogService
     );
     this.cancelSlotUseCase = options.cancelSlotUseCase || new CancelSlotUseCase({
       accountRepo: this.accountRepo,
@@ -209,8 +282,8 @@ class HttpServer {
     this.accountController = options.accountController || new AccountController(this.accountService, this.settingRepo, this.fileRepo, this.sseEventBus);
     this.botController = options.botController || new BotController(this.multiBotManager, this.sseEventBus, this.accountRepo, this.fileRepo, this.settingRepo);
     this.fileController = options.fileController || new FileController(this.fileProfileService, this.fileRepo, this.sseEventBus, this.settingRepo);
-    this.proxyController = options.proxyController || new ProxyController(this.proxyService, this.sseEventBus, this.proxyVnApiClient, this.settingRepo);
-    this.systemController = options.systemController || new SystemController(this.settingRepo, this.sseEventBus);
+    this.proxyController = options.proxyController || new ProxyController(this.proxyService, this.sseEventBus, this.proxyVnApiClient, this.settingRepo, this.auditLogService);
+    this.systemController = options.systemController || new SystemController(this.settingRepo, this.sseEventBus, this.auditLogService);
     this.rentalController = options.rentalController || new RentalController(
       this.rentSlotUseCase,
       this.allocationEngine,
@@ -218,6 +291,77 @@ class HttpServer {
     );
     this.billingController = options.billingController || new BillingController(this.billingUseCase, this.userRepo);
     this.adminAllocationController = options.adminAllocationController || new AdminAllocationController(this.manageAllocationUseCase);
+    this.adminAuditController = options.adminAuditController || new AdminAuditController(this.auditLogService, this.proxyMigrationLogRepo);
+    this.adminDataQualityController = options.adminDataQualityController || new AdminDataQualityController(this.dataQualityService);
+
+    // M3: BI Analytics, Cache, Health & Streaming CSV Export
+    this.analyticsCache = options.analyticsCache || new InMemoryAnalyticsCache();
+    this.biAnalyticsService = options.biAnalyticsService || new BiAnalyticsService({
+      analyticsRepo: this.analyticsRepo,
+      analyticsCache: this.analyticsCache,
+      dbPool: this.dbPool,
+      settingRepo: this.settingRepo,
+      payOsService: this.payOsService,
+      proxyVnApiClient: this.proxyVnApiClient,
+      emailService: this.emailService,
+      sseEventBus: this.sseEventBus,
+      multiBotManager: this.multiBotManager
+    });
+    this.getBiOverviewUseCase = options.getBiOverviewUseCase || new GetBiOverviewUseCase({
+      biAnalyticsService: this.biAnalyticsService
+    });
+    this.getBiAnalyticsUseCase = options.getBiAnalyticsUseCase || new GetBiAnalyticsUseCase({
+      biAnalyticsService: this.biAnalyticsService
+    });
+    this.exportReportUseCase = options.exportReportUseCase || new ExportReportUseCase({
+      analyticsRepo: this.analyticsRepo,
+      biAnalyticsService: this.biAnalyticsService,
+      transactionRepo: this.transactionRepo,
+      userRepo: this.userRepo,
+      accountRepo: this.accountRepo,
+      auditLogRepo: this.auditLogRepo,
+      proxyMigrationLogRepo: this.proxyMigrationLogRepo,
+      csvFormatter: this.csvFormatter
+    });
+    this.adminBiController = options.adminBiController || new AdminBiController({
+      getBiOverviewUseCase: this.getBiOverviewUseCase,
+      getBiAnalyticsUseCase: this.getBiAnalyticsUseCase,
+      exportReportUseCase: this.exportReportUseCase
+    });
+
+    // M4: Admin Management (Users 360, Transactions Explorer, PayOS Reconcile, Rentals)
+    this.adminUserManagementUseCase = options.adminUserManagementUseCase || new AdminUserManagementUseCase({
+      userRepo: this.userRepo,
+      accountRepo: this.accountRepo,
+      transactionRepo: this.transactionRepo,
+      refreshTokenRepo: this.refreshTokenRepo,
+      multiBotManager: this.multiBotManager,
+      auditLogService: this.auditLogService
+    });
+    this.adminTransactionUseCase = options.adminTransactionUseCase || new AdminTransactionUseCase({
+      transactionRepo: this.transactionRepo,
+      userRepo: this.userRepo,
+      payOsService: this.payOsService,
+      transactionManager: this.transactionManager,
+      sseEventBus: this.sseEventBus,
+      auditLogService: this.auditLogService
+    });
+    this.adminRentalManagementUseCase = options.adminRentalManagementUseCase || new AdminRentalManagementUseCase({
+      accountRepo: this.accountRepo,
+      userRepo: this.userRepo,
+      transactionRepo: this.transactionRepo,
+      settingRepo: this.settingRepo,
+      multiBotManager: this.multiBotManager,
+      transactionManager: this.transactionManager,
+      sseEventBus: this.sseEventBus,
+      auditLogService: this.auditLogService
+    });
+    this.adminUserController = options.adminUserController || new AdminUserController(this.adminUserManagementUseCase);
+    this.adminBillingController = options.adminBillingController || new AdminBillingController({
+      adminTransactionUseCase: this.adminTransactionUseCase,
+      adminRentalManagementUseCase: this.adminRentalManagementUseCase,
+      adminAdjustBalanceUseCase: this.adminAdjustBalanceUseCase
+    });
 
     this.publicDir = path.resolve(__dirname, '../../../public');
     this.server = null;
@@ -238,7 +382,12 @@ class HttpServer {
       createSystemRoutes(this.systemController),
       createRentalRoutes(this.rentalController),
       createBillingRoutes(this.billingController),
-      createAdminAllocationRoutes(this.adminAllocationController)
+      createAdminAllocationRoutes(this.adminAllocationController),
+      createAdminAuditRoutes(this.adminAuditController),
+      createAdminDataQualityRoutes(this.adminDataQualityController),
+      createAdminBiRoutes(this.adminBiController),
+      createAdminUserRoutes(this.adminUserController),
+      createAdminBillingRoutes(this.adminBillingController)
     ];
 
     for (const sub of subRouters) {
@@ -332,17 +481,37 @@ class HttpServer {
         return;
       }
 
-      // 2. SSE Endpoint
+      // 2. SSE Endpoint (Protected by short-lived HMAC-SHA256 ticket)
       if (pathname === '/api/events') {
-        return this.sseEventBus.addClient(res, req);
+        if (req.method !== 'GET') {
+          return this.sendJson(res, 405, ErrorResponse.message('Phương thức không hợp lệ cho SSE!'));
+        }
+        const ticket = parsedUrl.query?.ticket;
+        let decodedTicket;
+        try {
+          decodedTicket = defaultJwtService.verifySseTicket(ticket);
+        } catch (ticketErr) {
+          return this.sendJson(res, 401, ErrorResponse.message(ticketErr.message || 'SSE ticket không hợp lệ hoặc đã hết hạn!'));
+        }
+        return this.sseEventBus.addClient(res, req, {
+          userId: decodedTicket.userId,
+          role: decodedTicket.role
+        });
       }
 
-      // 3. Public API check auth endpoint
+      // 3. Public API check auth endpoint (fail-closed if password not set, timing-safe comparison)
       if (pathname === '/api/auth/verify' && req.method === 'POST') {
         const password = (await this.settingRepo.get('password')) || '';
+        if (!password) {
+          return this.sendJson(res, 401, { success: false, message: 'Chưa cấu hình mật khẩu truy cập!' });
+        }
         try {
           const body = await this.parseJsonBody(req);
-          if (!password || body.password === password) {
+          const candidate = typeof body?.password === 'string' ? body.password : '';
+          const bufA = Buffer.from(candidate, 'utf8');
+          const bufB = Buffer.from(String(password), 'utf8');
+          const isMatch = bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+          if (isMatch) {
             return this.sendJson(res, 200, { success: true, message: 'Xác thực thành công!' });
           }
           return this.sendJson(res, 401, { success: false, message: 'Sai mật khẩu truy cập!' });
@@ -442,7 +611,7 @@ class HttpServer {
                   if (isRunning) {
                     console.log(`⏳ [Rental Watchdog] Tài khoản [${acc.username}] đã hết hạn thuê. Đang tự động ngắt kết nối an toàn...`);
                     await this.multiBotManager.stopAccount(acc.id);
-                    this.accountController.broadcastChange();
+                    this.accountController.broadcastChange(acc.userId || null);
                   }
                 }
               }
@@ -475,6 +644,9 @@ class HttpServer {
     }
     if (this.sseEventBus && typeof this.sseEventBus.destroy === 'function') {
       this.sseEventBus.destroy();
+    }
+    if (this.analyticsCache && typeof this.analyticsCache.destroy === 'function') {
+      this.analyticsCache.destroy();
     }
     if (this.server) {
       await new Promise((resolve) => this.server.close(resolve));

@@ -202,3 +202,10 @@ On cPanel hosting with LiteSpeed Web Server, add the following to your public ro
 | `PROXY_VN_ENABLED` | `boolean` | `true` | No | Enable on-demand proxy auto-purchase via proxy.vn |
 | `PROXY_VN_API_KEY` | `string` | `""` | Optional | API key for authenticating with proxy.vn |
 | `CORS_ALLOWED_ORIGINS`| `string` | `*` (Dev) | No | Comma-separated list of allowed origins |
+
+
+---
+
+## SSE & Environment Notes (Updated)
+- SSE endpoint uses `POST /api/events/ticket` followed by `GET /api/events?ticket=<ticket>`.
+- Ensure reverse proxies (Nginx/Apache) disable buffering (`X-Accel-Buffering: no`) for `/api/events`.

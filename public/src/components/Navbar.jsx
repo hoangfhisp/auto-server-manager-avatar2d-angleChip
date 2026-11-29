@@ -8,6 +8,8 @@ window.Navbar = function Navbar({
   status,
   theme = 'dark',
   toggleTheme,
+  onOpenAdmin,
+  isAdminView = false,
   onOpenSettings,
   currentUser,
   onLogout
@@ -74,6 +76,19 @@ window.Navbar = function Navbar({
         >
           <window.Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} />
         </button>
+
+        {/* Admin Dashboard Switcher Button */}
+        {onOpenAdmin && (
+          <button
+            type="button"
+            className={`btn btn-icon navbar-admin-btn ${isAdminView ? 'active' : ''}`}
+            onClick={onOpenAdmin}
+            title={isAdminView ? 'Quay lại Quản Lý Bot' : 'Mở Admin Dashboard & BI'}
+            aria-label="Admin Dashboard"
+          >
+            <window.Icon name="bar-chart-2" size={16} />
+          </button>
+        )}
 
         {/* Settings Button */}
         <button className="btn btn-icon" onClick={onOpenSettings} title="Cài đặt cấu hình">

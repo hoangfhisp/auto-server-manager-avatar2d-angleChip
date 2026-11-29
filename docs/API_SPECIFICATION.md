@@ -275,3 +275,31 @@ sequenceDiagram
 ```
 
 Even if network retries cause payOS to deliver the same webhook multiple times or if a user triggers verify simultaneously, the database unique constraint on `order_code` combined with atomic state claim `UPDATE ... WHERE status = 'PENDING'` guarantees single-credit idempotency.
+
+
+---
+
+## BI Analytics, Admin Management & SSE Ticket Endpoints (Updated)
+
+### Real-time SSE Auth
+- `POST /api/events/ticket` — Issue single-use HMAC-SHA256 SSE ticket (requires Bearer JWT).
+- `GET /api/events?ticket=<ticket>` — Connect to SSE stream (events filtered by `userId`/`role`).
+
+### BI Analytics & Export (`ADMIN`)
+- `GET /api/admin/bi/overview`
+- `GET /api/admin/bi/revenue`
+- `GET /api/admin/bi/rentals`
+- `GET /api/admin/bi/proxies`
+- `GET /api/admin/bi/users`
+- `GET /api/admin/bi/vouchers`
+- `GET /api/admin/bi/bots`
+- `GET /api/admin/integrations-health`
+- `GET /api/admin/bi/export?dataset=<dataset>&format=csv|json`
+
+### Admin Governance & Data Quality (`ADMIN`)
+- `GET /api/admin/users`, `GET /api/admin/users/:id`, `PATCH /api/admin/users/:id/status`, `PATCH /api/admin/users/:id/role`, `POST /api/admin/users/:id/revoke-sessions`
+- `POST /api/billing/admin/adjust-balance`
+- `GET /api/admin/transactions`, `POST /api/admin/transactions/:orderCode/reconcile-payos`
+- `GET /api/admin/rentals`, `POST /api/admin/rentals/:id/extend`, `POST /api/admin/rentals/:id/force-cancel`
+- `GET /api/admin/audit-logs`, `GET /api/admin/proxy-migration-logs`
+- `GET /api/admin/data-quality`, `POST /api/admin/data-quality/run`

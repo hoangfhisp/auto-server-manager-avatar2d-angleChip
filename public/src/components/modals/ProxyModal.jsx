@@ -92,7 +92,6 @@ function ProxyCategorySelect({ value, onChange }) {
     <div
       className={`custom-select-wrapper ${isOpen ? 'is-open' : ''}`}
       ref={wrapperRef}
-      style={{ zIndex: isOpen ? 1000 : undefined }}
     >
       <div
         className={`custom-select-control ${isOpen ? 'open' : ''}`}
@@ -155,12 +154,23 @@ function ProxySystemConfigModal({
   onSaved
 }) {
   const [proxyVnEnabled, setProxyVnEnabled] = useProxyModalState(Boolean(config?.proxyVnEnabled));
+  const [emergencySlotEnabled, setEmergencySlotEnabled] = useProxyModalState(Boolean(config?.emergencySlotEnabled ?? true));
   const [apiKey, setApiKey] = useProxyModalState('');
   const [isChangingKey, setIsChangingKey] = useProxyModalState(!config?.hasApiKey);
   const [defaultCategory, setDefaultCategory] = useProxyModalState(config?.defaultCategory || 'DatacenterA');
   const [defaultType, setDefaultType] = useProxyModalState(config?.defaultType || 'SOCKS5');
   const [defaultPeriod, setDefaultPeriod] = useProxyModalState(config?.defaultPeriod ? String(config.defaultPeriod) : '30');
   const [loading, setLoading] = useProxyModalState(false);
+
+  useProxyModalEffect(() => {
+    if (!config) return;
+    setProxyVnEnabled(Boolean(config.proxyVnEnabled));
+    setEmergencySlotEnabled(Boolean(config.emergencySlotEnabled ?? true));
+    setIsChangingKey(!config.hasApiKey);
+    if (config.defaultCategory) setDefaultCategory(config.defaultCategory);
+    if (config.defaultType) setDefaultType(config.defaultType);
+    if (config.defaultPeriod) setDefaultPeriod(String(config.defaultPeriod));
+  }, [config]);
 
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
@@ -173,7 +183,7 @@ function ProxySystemConfigModal({
           defaultCategory,
           defaultType,
           defaultPeriod: parseInt(defaultPeriod, 10) || 30,
-          emergencySlotEnabled: false
+          emergencySlotEnabled
         };
         // Chỉ gửi apiKey nếu người dùng nhập mới
         if (isChangingKey && apiKey.trim()) {
@@ -240,6 +250,17 @@ function ProxySystemConfigModal({
           <p className="proxy-config-desc">
             Khi tất cả Proxy trong hệ thống đã đầy kín (6/6 bot), hệ thống tự động gọi API Proxy.vn mua thêm Proxy mới 30 ngày cho nick vừa thuê.
           </p>
+          <div className="checkbox-group">
+            <input
+              type="checkbox"
+              id="cfgEmergencySlotEnabled"
+              checked={emergencySlotEnabled}
+              onChange={(e) => setEmergencySlotEnabled(e.target.checked)}
+            />
+            <label htmlFor="cfgEmergencySlotEnabled">
+              <strong>Cho Phép Cấp Phát Slot Khẩn Cấp (Emergency Slot)</strong>
+            </label>
+          </div>
         </div>
 
         {/* Section 2: Tài Khoản & API Key */}
@@ -395,12 +416,8 @@ function ProxySystemConfigModal({
                 }
 
                 const totalCost = daysNum * unitPrice;
-                const fmtTotal = (typeof window.formatMoney === 'function')
-                  ? window.formatMoney(totalCost)
-                  : totalCost.toLocaleString('vi-VN');
-                const fmtUnit = (typeof window.formatMoney === 'function')
-                  ? window.formatMoney(unitPrice)
-                  : unitPrice.toLocaleString('vi-VN');
+                const fmtTotal = window.formatters.formatMoney(totalCost);
+                const fmtUnit = window.formatters.formatMoney(unitPrice);
 
                 return (
                   <div className="proxy-cost-estimate-tag">
@@ -628,11 +645,10 @@ function ProxyFormModal({
 
           <div className="form-group">
             <label>Mật khẩu (Password):</label>
-            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+            <div className="settings-password-wrap">
               <input
                 type={showPassword ? 'text' : 'password'}
-                className={`form-control ${fieldErrors.password ? 'input-error' : ''}`}
-                style={{ paddingRight: '38px' }}
+                className={`form-control settings-password-input ${fieldErrors.password ? 'input-error' : ''}`}
                 placeholder="Bỏ trống nếu không có"
                 value={password}
                 onChange={(e) => {
@@ -642,22 +658,8 @@ function ProxyFormModal({
               />
               <button
                 type="button"
+                className={`settings-password-toggle ${showPassword ? 'is-visible' : ''}`}
                 onClick={() => setShowPassword(!showPassword)}
-                style={{
-                  position: 'absolute',
-                  right: '8px',
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  background: 'transparent',
-                  border: 'none',
-                  color: showPassword ? 'var(--apple-blue)' : 'var(--text-tertiary)',
-                  cursor: 'pointer',
-                  padding: '4px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  outline: 'none'
-                }}
                 title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                 tabIndex={-1}
               >
@@ -689,7 +691,9 @@ window.ProxyModal = function ProxyModal({
   onRefreshProxies
 }) {
   const [filter, setFilter] = useProxyModalState(initialFilter || 'all');
-  const [localProxies, setLocalProxies] = useProxyModalState(initialProxies);
+  const [localProxies, setLocalProxies] = useProxyModalState(
+    Array.isArray(initialProxies) ? initialProxies : []
+  );
   const [editingProxy, setEditingProxy] = useProxyModalState(null);
   const [showFormModal, setShowFormModal] = useProxyModalState(false);
   const [showSystemConfigModal, setShowSystemConfigModal] = useProxyModalState(false);
@@ -702,7 +706,7 @@ window.ProxyModal = function ProxyModal({
 
   // Sync prop proxies to local state
   useProxyModalEffect(() => {
-    setLocalProxies(initialProxies);
+    setLocalProxies(Array.isArray(initialProxies) ? initialProxies : []);
   }, [initialProxies]);
 
   // Load Proxy System Configuration
@@ -727,10 +731,11 @@ window.ProxyModal = function ProxyModal({
     }
   }, [initialFilter]);
 
-  const activeCount = localProxies.filter(p => !p.isExpired).length;
-  const expiredCount = localProxies.filter(p => p.isExpired).length;
+  const safeProxies = Array.isArray(localProxies) ? localProxies : [];
+  const activeCount = safeProxies.filter(p => !p.isExpired).length;
+  const expiredCount = safeProxies.filter(p => p.isExpired).length;
 
-  const filteredProxies = localProxies.filter(p => {
+  const filteredProxies = safeProxies.filter(p => {
     if (filter === 'active') return !p.isExpired;
     if (filter === 'expired') return Boolean(p.isExpired);
     return true;

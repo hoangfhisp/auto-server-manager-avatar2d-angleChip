@@ -4,9 +4,10 @@ const { ValidationException } = require('../../../domain/errors');
  * SwitchServerRequestDto (Application Layer - DTO)
  */
 class SwitchServerRequestDto {
-  constructor({ id = '', newServerId = 0 } = {}) {
+  constructor({ id = '', newServerId, serverId } = {}) {
     this.id = (id || '').trim();
-    this.newServerId = parseInt(newServerId, 10);
+    const rawServer = newServerId !== undefined ? newServerId : serverId;
+    this.newServerId = rawServer !== undefined && rawServer !== null ? parseInt(rawServer, 10) : undefined;
   }
 
   validate() {
@@ -14,7 +15,7 @@ class SwitchServerRequestDto {
     if (!this.id) {
       errors.id = 'Thiếu ID tài khoản cần chuyển server!';
     }
-    if (this.newServerId !== 0 && this.newServerId !== 1) {
+    if (this.newServerId !== undefined && this.newServerId !== 0 && this.newServerId !== 1) {
       errors.newServerId = 'Server mới không hợp lệ (0: Hoàn Mỹ, 1: Diệu Kỳ)!';
     }
     if (Object.keys(errors).length > 0) {

@@ -67,6 +67,32 @@ window.DashboardPage = function DashboardPage() {
   } = window.useModals();
 
   const [renewAccount, setRenewAccount] = React.useState(null);
+  const [activeView, setActiveView] = React.useState('management'); // 'management' | 'admin' | 'account'
+  const [adminSection, setAdminSection] = React.useState('overview'); // 'overview' | 'users' | 'transactions' | 'data-quality' | 'audit-logs'
+  const [exportModalState, setExportModalState] = React.useState(null);
+  const [isMobile, setIsMobile] = React.useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 768 : false));
+
+  React.useEffect(() => {
+    const handleResize = () => {
+      const mobile = window.innerWidth <= 768;
+      setIsMobile(mobile);
+      if (!mobile) {
+        setActiveView((prev) => (prev === 'account' ? 'management' : prev));
+      }
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  const ADMIN_MOBILE_TABS = React.useMemo(() => [
+    { id: 'management', label: 'Quản Lý Bot', icon: 'bot', size: 20 },
+    { id: 'admin', label: 'Admin Dashboard', icon: 'bar-chart-2', size: 20 },
+    { id: 'account', label: 'Tài Khoản', icon: 'user', size: 20 }
+  ], []);
+
+  const handleOpenExport = React.useCallback((dataset = 'transactions', filters = {}) => {
+    setExportModalState({ dataset, filters });
+  }, []);
 
   const {
     maxHmTotal,
@@ -175,18 +201,169 @@ window.DashboardPage = function DashboardPage() {
         status={status}
         theme={theme}
         toggleTheme={toggleTheme}
+        isAdminView={activeView === 'admin'}
+        onOpenAdmin={() => setActiveView((prev) => (prev === 'admin' ? 'management' : 'admin'))}
         onOpenSettings={openSettingsModal}
         currentUser={currentUser}
         onLogout={logoutUser}
       />
 
-      {/* 2. Main Content Grid */}
+      {/* 2A. Admin BI & Management View */}
+      {activeView === 'admin' && (
+        <main className="dashboard-grid">
+          {window.AdminNavigationBar && (
+            <window.AdminNavigationBar
+              activeSection={adminSection}
+              onSelectSection={setAdminSection}
+              onBackToBots={() => setActiveView('management')}
+              onOpenExport={() => handleOpenExport('transactions', {})}
+            />
+          )}
+
+          {window.AdminMobileDrawer && (
+            <window.AdminMobileDrawer
+              activeSection={adminSection}
+              onSelectSection={setAdminSection}
+              onBackToBots={() => setActiveView('management')}
+              onOpenExport={() => handleOpenExport('transactions', {})}
+            />
+          )}
+
+          {adminSection === 'overview' && window.AdminOverviewView && (
+            <window.AdminOverviewView onOpenExport={handleOpenExport} />
+          )}
+          {adminSection === 'users' && window.AdminUsersView && (
+            <window.AdminUsersView onOpenExport={handleOpenExport} />
+          )}
+          {adminSection === 'transactions' && window.AdminTransactionsView && (
+            <window.AdminTransactionsView onOpenExport={handleOpenExport} />
+          )}
+          {adminSection === 'data-quality' && window.AdminDataQualityView && (
+            <window.AdminDataQualityView onOpenExport={handleOpenExport} />
+          )}
+          {adminSection === 'audit-logs' && window.AdminAuditLogsView && (
+            <window.AdminAuditLogsView onOpenExport={handleOpenExport} />
+          )}
+        </main>
+      )}
+
+      {/* 2B. Mobile Account Tab (hosts Cài Đặt Hệ Thống on < 768px) */}
+      {isMobile && activeView === 'account' && (
+        <main className="dashboard-grid">
+          <section className="user-account-section">
+            <div className="user-account-card">
+              <div className="user-account-header">
+                <div className="user-account-avatar-lg">
+                  {(currentUser?.email || 'A')[0].toUpperCase()}
+                </div>
+                <div className="user-account-meta">
+                  <h3 className="user-account-email">{currentUser?.email || 'Quản Trị Viên'}</h3>
+                  <span className="badge-cpanel user-account-role">Admin CPanel</span>
+                </div>
+              </div>
+
+              <div className="user-account-details-grid">
+                <div className="user-account-detail-box">
+                  <span className="user-account-detail-lbl">Bot Đang Chạy</span>
+                  <strong className="user-account-detail-val">
+                    {window.formatters.formatNumber(runningTotal || 0)} / {window.formatters.formatNumber((accounts || []).length)}
+                  </strong>
+                </div>
+                <div className="user-account-detail-box">
+                  <span className="user-account-detail-lbl">Proxy Pool</span>
+                  <strong className="user-account-detail-val">
+                    {window.formatters.formatNumber((proxies || []).length)} proxy
+                  </strong>
+                </div>
+              </div>
+
+              <div className="user-account-actions-list">
+                <button
+                  type="button"
+                  className="user-account-action-row"
+                  onClick={openSettingsModal}
+                >
+                  <div className="user-account-action-left">
+                    <div className="user-account-action-icon blue">
+                      <window.Icon name="settings" size={18} />
+                    </div>
+                    <div className="user-account-action-text">
+                      <strong>Cài Đặt Hệ Thống</strong>
+                      <span>Port, RAM, JAR, RMS & Mật khẩu Web</span>
+                    </div>
+                  </div>
+                  <window.Icon name="arrow-right" size={16} color="var(--text-tertiary)" />
+                </button>
+
+                <button
+                  type="button"
+                  className="user-account-action-row"
+                  onClick={() => setActiveView('admin')}
+                >
+                  <div className="user-account-action-left">
+                    <div className="user-account-action-icon blue">
+                      <window.Icon name="bar-chart-2" size={18} />
+                    </div>
+                    <div className="user-account-action-text">
+                      <strong>Mở Admin Dashboard & BI</strong>
+                      <span>Phân tích doanh thu, người dùng & dữ liệu</span>
+                    </div>
+                  </div>
+                  <window.Icon name="arrow-right" size={16} color="var(--text-tertiary)" />
+                </button>
+
+                <div className="user-account-action-row theme-toggle-row">
+                  <div className="user-account-action-left">
+                    <div className="user-account-action-icon purple">
+                      <window.Icon name={theme === 'dark' ? 'moon' : 'sun'} size={18} />
+                    </div>
+                    <div className="user-account-action-text">
+                      <strong>Giao Diện Hệ Thống</strong>
+                      <span>Chế độ {theme === 'dark' ? 'Tối (Dark Mode)' : 'Sáng (Light Mode)'}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm user-account-theme-btn"
+                    onClick={toggleTheme}
+                  >
+                    <window.Icon name={theme === 'dark' ? 'sun' : 'moon'} size={14} />
+                    <span>{theme === 'dark' ? 'Bật Sáng' : 'Bật Tối'}</span>
+                  </button>
+                </div>
+
+                {logoutUser && (
+                  <button
+                    type="button"
+                    className="user-account-action-row logout-row"
+                    onClick={logoutUser}
+                  >
+                    <div className="user-account-action-left">
+                      <div className="user-account-action-icon red">
+                        <window.Icon name="log-out" size={18} />
+                      </div>
+                      <div className="user-account-action-text">
+                        <strong className="text-danger">Đăng Xuất Khỏi Tài Khoản</strong>
+                        <span>Thoát phiên làm việc an toàn</span>
+                      </div>
+                    </div>
+                    <window.Icon name="arrow-right" size={16} color="var(--apple-red)" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+        </main>
+      )}
+
+      {/* 2C. Bot Management Main Content Grid */}
+      {(activeView === 'management' || (!isMobile && activeView === 'account')) && (
       <main className="dashboard-grid">
 
         {/* JRE Missing Alert Banner */}
         {status?.java && !status.java.available && (
           <section className="alert-banner">
-            <div className="alert-banner-top" style={{ display: 'flex', alignItems: 'center', gap: '14px', flex: '1 1 auto' }}>
+            <div className="alert-banner-top alert-banner-top-center">
               <div className="alert-banner-icon-wrap">
                 <window.Icon name="alert" size={22} color="var(--apple-orange)" />
               </div>
@@ -235,7 +412,7 @@ window.DashboardPage = function DashboardPage() {
         {/* Expired Proxies Alert Banner */}
         {expiredProxies.length > 0 && (
           <section className="alert-banner alert-banner-danger">
-            <div className="alert-banner-top" style={{ display: 'flex', alignItems: 'flex-start', gap: '14px', flex: '1 1 auto' }}>
+            <div className="alert-banner-top alert-banner-top-start">
               <div className="alert-banner-icon-wrap">
                 <window.Icon name="shield" size={22} color="var(--apple-red)" />
               </div>
@@ -334,7 +511,7 @@ window.DashboardPage = function DashboardPage() {
                     {activeFile?.name || 'File Bot'}
                   </h3>
                   <span className="sidebar-sub main-pane-sub">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                    <span className="main-pane-mod-badge">
                       <window.Icon
                         name={activeFile?.modType === 'chipmix' ? 'zap' : activeFile?.modType === 'fish' ? 'fish' : 'gem'}
                         size={12}
@@ -547,6 +724,16 @@ window.DashboardPage = function DashboardPage() {
           </div>
         </section>
       </main>
+      )}
+
+      {/* Mobile Bottom Dock (3 icon-only tabs: Bot Management / Admin Dashboard / Tài Khoản) */}
+      {window.MobileBottomNav && (
+        <window.MobileBottomNav
+          activeTab={activeView}
+          onSelectTab={(tabId) => setActiveView(tabId)}
+          customTabs={ADMIN_MOBILE_TABS}
+        />
+      )}
 
       {/* Modals Layer */}
       {accountModal.open && (
@@ -644,6 +831,14 @@ window.DashboardPage = function DashboardPage() {
           onRented={() => {
             fetchAccounts();
           }}
+        />
+      )}
+
+      {exportModalState && window.ReportExportModal && (
+        <window.ReportExportModal
+          defaultDataset={exportModalState.dataset}
+          defaultFilters={exportModalState.filters}
+          onClose={() => setExportModalState(null)}
         />
       )}
     </div>

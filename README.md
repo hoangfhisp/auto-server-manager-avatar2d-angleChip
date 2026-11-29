@@ -293,3 +293,10 @@ Deep-dive operational and technical guides are maintained in the [`docs/`](docs/
 ## 11. License
 
 This project is licensed under the [MIT License](LICENSE).
+
+
+---
+
+## Business Intelligence & Admin Dashboard
+- See [BI_KPI_AND_ADMIN_GUIDE.md](file:///c:/Users/hoang/Downloads/test-cpanel-avatar/docs/BI_KPI_AND_ADMIN_GUIDE.md) for the 8 BI endpoints, streaming CSV export, Admin Users 360°, Audit Logs, and Data Quality checks.
+- See [CHANGELOG.md](file:///c:/Users/hoang/Downloads/test-cpanel-avatar/CHANGELOG.md) for recent changes.

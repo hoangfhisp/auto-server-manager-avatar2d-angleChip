@@ -13,10 +13,14 @@ class StopBotAccountUseCase {
 
   async execute(accountId) {
     let username = accountId;
+    let ownerUserId = null;
     if (this.accountRepo) {
       try {
         const account = await this.accountRepo.findById(accountId);
-        if (account) username = account.username;
+        if (account) {
+          username = account.username;
+          ownerUserId = account.userId || null;
+        }
       } catch (e) {}
     }
 
@@ -47,12 +51,14 @@ class StopBotAccountUseCase {
       type: 'warn',
       accountId,
       username,
+      userId: ownerUserId,
       text: `⏹️ [${username}] Đã dừng treo tài khoản.`
     });
 
     const runningCount = (await this.multiBotManager.getRunningAccounts()).length;
     this.sseEventBus.broadcast('bot-status-changed', {
       accountId,
+      userId: ownerUserId,
       running: false,
       runningCount
     });

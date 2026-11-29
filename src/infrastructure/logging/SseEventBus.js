@@ -36,7 +36,11 @@ class SseEventBus extends EventEmitter {
     }
     for (const client of this.clients) {
       try {
-        client.end();
+        if (client && client.res && typeof client.res.end === 'function') {
+          client.res.end();
+        } else if (client && typeof client.end === 'function') {
+          client.end();
+        }
       } catch (e) {}
     }
     this.clients.clear();
@@ -49,7 +53,7 @@ class SseEventBus extends EventEmitter {
     return this.ipcBus;
   }
 
-  addClient(res, req = null) {
+  addClient(res, req = null, clientMeta = {}) {
     let allowedOrigin = '*';
     const requestOrigin = req?.headers?.origin;
     const allowedOrigins = config?.cors?.allowedOrigins || ['*'];
@@ -78,19 +82,32 @@ class SseEventBus extends EventEmitter {
     });
 
     res.write(`data: ${JSON.stringify({ type: 'connected', message: 'SSE Live Stream Connected', workerPid: process.pid })}\n\n`);
-    this.clients.add(res);
+
+    const client = {
+      res,
+      userId: clientMeta?.userId ? String(clientMeta.userId) : null,
+      role: String(clientMeta?.role || 'USER').toUpperCase()
+    };
+    this.clients.add(client);
 
     res.on('close', () => {
-      this.clients.delete(res);
+      this.clients.delete(client);
     });
   }
 
   addLog(entry) {
     // 1. Publish to shared disk and broadcast to remote workers
     const formatted = this.ipcBus.publishLog(entry);
-    // 2. Broadcast immediately to local worker's connected SSE clients (e.g. PC)
-    this.broadcastLocal('log', formatted);
-    this.emit('log', formatted);
+    const ownerUserId = formatted.userId ?? entry?.userId ?? entry?.targetUserId ?? entry?.ownerId ?? null;
+    const isAdminOnly = Boolean(formatted.adminOnly ?? entry?.adminOnly);
+    const logEvent = {
+      ...formatted,
+      ...(ownerUserId ? { userId: String(ownerUserId) } : {}),
+      ...(isAdminOnly ? { adminOnly: true } : {})
+    };
+    // 2. Broadcast immediately to local worker's connected SSE clients (filtered by userId/role)
+    this.broadcastLocal('log', logEvent);
+    this.emit('log', logEvent);
   }
 
   getLogs() {
@@ -112,14 +129,53 @@ class SseEventBus extends EventEmitter {
     this.broadcastLocal('clear-logs', { success: true });
   }
 
+  _shouldDeliverToClient(client, eventType, data) {
+    if (eventType === 'ping' || eventType === 'connected') {
+      return true;
+    }
+
+    const role = String(client?.role || '').toUpperCase();
+    if (role === 'ADMIN') {
+      return true;
+    }
+
+    // Non-admin USER filtering (fail-closed)
+    if (data && data.adminOnly === true) {
+      return false;
+    }
+    if (eventType === 'clear-logs' || eventType === 'jre_progress') {
+      return false;
+    }
+
+    const ownerId = data?.targetUserId || data?.ownerId || data?.userId || null;
+    if (!ownerId || !client?.userId) {
+      return false;
+    }
+
+    return String(ownerId) === String(client.userId);
+  }
+
+  _sanitizePayload(data) {
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      const { adminOnly, targetUserId, ownerId, ...clean } = data;
+      return clean;
+    }
+    return data;
+  }
+
   /**
    * Broadcast only to clients connected directly to this worker process
    */
   broadcastLocal(eventType, data) {
-    const payload = `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
+    const sanitized = this._sanitizePayload(data);
+    const payload = `event: ${eventType}\ndata: ${JSON.stringify(sanitized)}\n\n`;
     for (const client of this.clients) {
+      if (!this._shouldDeliverToClient(client, eventType, data)) {
+        continue;
+      }
       try {
-        client.write(payload);
+        const targetRes = client.res || client;
+        targetRes.write(payload);
       } catch (err) {
         this.clients.delete(client);
       }

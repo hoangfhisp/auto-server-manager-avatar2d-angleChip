@@ -1,6 +1,9 @@
 const Transaction = require('../../../domain/entities/Transaction');
-const { BadRequestException, ForbiddenException, NotFoundException } = require('../../../domain/errors');
+const AdminAdjustBalanceUseCase = require('../admin/AdminAdjustBalanceUseCase');
+const { BadRequestException, ConflictException, ForbiddenException, NotFoundException } = require('../../../domain/errors');
 const { formatMoney } = require('../../../shared/utils/formatters');
+const AsyncMutex = require('../../../shared/utils/AsyncMutex');
+const { validateAndNormalizeTopupSettings } = require('../../services/RentalAllocationConfigValidator');
 const config = require('../../../../config');
 
 /**
@@ -8,7 +11,7 @@ const config = require('../../../../config');
  * Manages user balance, bonus top-up tiers, payOS payments, combined transaction history, and vouchers.
  */
 class BillingUseCase {
-  constructor(userRepo, transactionRepo, voucherRepo, settingRepo = null, payOsService = null, sseEventBus = null, transactionManager = null) {
+  constructor(userRepo, transactionRepo, voucherRepo, settingRepo = null, payOsService = null, sseEventBus = null, transactionManager = null, adminAdjustBalanceUseCase = null, auditLogService = null, mutex = null) {
     this.userRepo = userRepo;
     this.transactionRepo = transactionRepo;
     this.voucherRepo = voucherRepo;
@@ -16,6 +19,15 @@ class BillingUseCase {
     this.payOsService = payOsService;
     this.sseEventBus = sseEventBus;
     this.transactionManager = transactionManager;
+    this.auditLogService = auditLogService;
+    this.mutex = mutex || AsyncMutex.globalAllocationMutex;
+    this.adminAdjustBalanceUseCase = adminAdjustBalanceUseCase || new AdminAdjustBalanceUseCase({
+      userRepo,
+      transactionRepo,
+      transactionManager,
+      sseEventBus,
+      auditLogService
+    });
   }
 
   async getCombinedHistory(userId, options = {}) {
@@ -74,15 +86,15 @@ class BillingUseCase {
       }
     } catch (e) {}
 
-    const bonusTiers = topupSettings?.bonusTiers || rules?.topupBonusTiers || [
+    const bonusTiers = topupSettings?.bonusTiers ?? rules?.topupBonusTiers ?? [
       { minAmount: 50000, bonusPercent: 5, desc: 'Nạp từ 50.000đ tặng 5%' },
       { minAmount: 200000, bonusPercent: 10, desc: 'Nạp từ 200.000đ tặng 10%' },
       { minAmount: 500000, bonusPercent: 15, desc: 'Nạp từ 500.000đ tặng 15%' },
       { minAmount: 1000000, bonusPercent: 20, desc: 'Nạp từ 1.000.000đ tặng 20%' }
     ];
 
-    const topupPresets = topupSettings?.presets || rules?.topupPresets || [10000, 20000, 50000, 100000, 200000, 500000, 1000000, 2000000];
-    const minAmount = topupSettings?.minAmount || 10000;
+    const topupPresets = topupSettings?.presets ?? rules?.topupPresets ?? [10000, 20000, 50000, 100000, 200000, 500000, 1000000, 2000000];
+    const minAmount = topupSettings?.minAmount ?? rules?.minTopupAmount ?? 10000;
 
     const payosCfg = config.payos || {};
     const paymentCfg = config.payment || {};
@@ -106,15 +118,14 @@ class BillingUseCase {
     };
   }
 
-  async topupBalance({ userId, amount, method = 'BANK_TRANSFER', description = '' }) {
+  async topupBalance({ userId, amount, method = 'BANK_TRANSFER', description = '', actorId = null, idempotencyKey = null }) {
     if (!userId) throw new BadRequestException('Vui lòng đăng nhập!');
     const rawAmount = parseInt(amount, 10);
     if (!rawAmount || rawAmount <= 0) {
       throw new BadRequestException('Số tiền nạp phải lớn hơn 0!');
     }
 
-    const user = await this.userRepo.findById(userId);
-    if (!user) throw new BadRequestException('Người dùng không tồn tại!');
+    const cleanKey = idempotencyKey ? String(idempotencyKey).trim() : null;
 
     // 1. Calculate top-up bonus percent based on policy in DB
     let bonusPercent = 0;
@@ -130,37 +141,71 @@ class BillingUseCase {
 
     const bonusAmount = bonusPercent > 0 ? Math.round(rawAmount * (bonusPercent / 100)) : 0;
     const finalCredit = rawAmount + bonusAmount;
-
-    const balanceBefore = user.balance;
-    const balanceAfter = balanceBefore + finalCredit;
-
-    await this.userRepo.updateBalance(userId, finalCredit);
-
     const desc = description || 'NAP AVATAR2D AUTO';
 
-    const tx = new Transaction({
-      userId,
-      type: 'TOPUP',
-      amount: finalCredit,
-      balanceBefore,
-      balanceAfter,
-      description: desc,
-      status: 'SUCCESS'
-    });
+    const runTopup = async (conn) => {
+      if (cleanKey && typeof this.transactionRepo.findByIdempotencyKey === 'function') {
+        const existingTx = await this.transactionRepo.findByIdempotencyKey(cleanKey, conn);
+        if (existingTx) {
+          if (String(existingTx.userId) !== String(userId) || Number(existingTx.amount) !== finalCredit) {
+            throw new ConflictException('Idempotency key đã được sử dụng cho một giao dịch khác!');
+          }
+          return {
+            idempotentReplay: true,
+            tx: existingTx,
+            balanceAfter: existingTx.balanceAfter
+          };
+        }
+      }
 
-    await this.transactionRepo.save(tx);
+      const user = typeof this.userRepo.findByIdForUpdate === 'function'
+        ? await this.userRepo.findByIdForUpdate(userId, conn)
+        : await this.userRepo.findById(userId, conn);
+      if (!user) throw new BadRequestException('Người dùng không tồn tại!');
 
-    if (this.sseEventBus) {
+      const balanceBefore = user.balance;
+      const balanceAfter = balanceBefore + finalCredit;
+
+      await this.userRepo.updateBalance(userId, finalCredit, conn);
+
+      const tx = new Transaction({
+        userId,
+        actorId: actorId || null,
+        type: 'TOPUP',
+        amount: finalCredit,
+        cashAmount: rawAmount,
+        bonusAmount,
+        balanceBefore,
+        balanceAfter,
+        description: desc,
+        idempotencyKey: cleanKey,
+        status: 'SUCCESS'
+      });
+
+      await this.transactionRepo.save(tx, conn);
+      return {
+        idempotentReplay: false,
+        tx,
+        balanceAfter
+      };
+    };
+
+    const result = this.transactionManager
+      ? await this.transactionManager.withTransaction(runTopup)
+      : await runTopup(null);
+
+    if (!result.idempotentReplay && this.sseEventBus) {
       try {
-        this.sseEventBus.broadcast('balance-updated', { userId, newBalance: balanceAfter });
+        this.sseEventBus.broadcast('balance-updated', { userId, newBalance: result.balanceAfter });
       } catch (e) {}
     }
 
     return {
-      transaction: tx.toPublicJson(),
-      balance: balanceAfter,
+      transaction: typeof result.tx.toPublicJson === 'function' ? result.tx.toPublicJson() : { ...result.tx },
+      balance: result.balanceAfter,
       bonusAmount,
-      bonusPercent
+      bonusPercent,
+      ...(result.idempotentReplay ? { idempotentReplay: true } : {})
     };
   }
 
@@ -222,6 +267,8 @@ class BillingUseCase {
       orderCode,
       type: 'TOPUP',
       amount: finalCredit,
+      cashAmount: rawAmount,
+      bonusAmount,
       balanceBefore: user.balance,
       balanceAfter: user.balance,
       description,
@@ -241,6 +288,25 @@ class BillingUseCase {
       accountName: paymentData.accountName,
       bin: paymentData.bin
     };
+  }
+
+  /**
+   * Strictly parse PayOS incoming payment amount into a finite positive Number.
+   * Rejects null, undefined, booleans, objects, empty/whitespace strings, NaN, Infinity, non-numeric strings, and <= 0.
+   */
+  _parsePositivePayOsAmount(raw) {
+    if (raw === null || raw === undefined) return null;
+    if (typeof raw === 'boolean' || typeof raw === 'object') return null;
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (!trimmed || !/^[+-]?\d+(\.\d+)?$/.test(trimmed)) return null;
+      const n = Number(trimmed);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    }
+    if (typeof raw === 'number') {
+      return Number.isFinite(raw) && raw > 0 ? raw : null;
+    }
+    return null;
   }
 
   /**
@@ -264,17 +330,34 @@ class BillingUseCase {
     const user = await this.userRepo.findById(userId);
     if (!user) throw new BadRequestException('Người dùng không tồn tại!');
 
+    const gwStatus = String(orderData?.status || '').toUpperCase();
+    const parsedOrderAmount = orderData ? this._parsePositivePayOsAmount(orderData.amount) : null;
+
+    if (gwStatus === 'PAID') {
+      if (parsedOrderAmount === null) {
+        throw new BadRequestException('Số tiền thanh toán từ payOS không hợp lệ!');
+      }
+      const expectedCash = Number(tx.cashAmount) > 0 ? Number(tx.cashAmount) : 0;
+      if (expectedCash > 0 && parsedOrderAmount < expectedCash) {
+        throw new ConflictException(`Số tiền thanh toán thực tế (${parsedOrderAmount}đ) nhỏ hơn số tiền đơn hàng (${expectedCash}đ)!`);
+      }
+    }
+
     let isNewCredit = false;
-    const rawAmount = orderData ? orderData.amount : tx.amount;
+    const fallbackTxAmount = this._parsePositivePayOsAmount(tx.cashAmount) ?? this._parsePositivePayOsAmount(tx.amount) ?? 0;
+    const rawAmount = gwStatus === 'PAID'
+      ? parsedOrderAmount
+      : (parsedOrderAmount !== null ? parsedOrderAmount : fallbackTxAmount);
 
     let bonusAmount = 0;
     let bonusPercent = 0;
 
     // Xác định chính sách thưởng nạp từ transaction hoặc từ policy
-    if (tx.amount && rawAmount > 0 && tx.amount > rawAmount) {
-      bonusAmount = tx.amount - rawAmount;
+    const txAmountNum = Number(tx.amount);
+    if (Number.isFinite(txAmountNum) && rawAmount > 0 && txAmountNum > rawAmount) {
+      bonusAmount = txAmountNum - rawAmount;
       bonusPercent = Math.round((bonusAmount / rawAmount) * 100);
-    } else {
+    } else if (rawAmount > 0) {
       try {
         const policy = await this.getTopupPolicy();
         const eligibleTiers = (policy.bonusTiers || [])
@@ -289,7 +372,7 @@ class BillingUseCase {
 
     const finalCredit = rawAmount + bonusAmount;
 
-    if (orderData && orderData.status === 'PAID') {
+    if (gwStatus === 'PAID') {
       // 2. Chống Race Condition: Sử dụng claimPendingTransaction và updateBalance trong cùng 1 ACID Database Transaction
       // Chỉ tiến hành cộng tiền nếu chính tiến trình này chuyển đổi thành công từ PENDING sang SUCCESS
       let claimed = false;
@@ -306,6 +389,8 @@ class BillingUseCase {
             txClaimed = await this.transactionRepo.claimPendingTransaction(tx.id, {
               status: 'SUCCESS',
               amount: finalCredit,
+              cashAmount: rawAmount,
+              bonusAmount,
               balanceBefore,
               balanceAfter: targetBalanceAfter,
               description: tx.description || `A2A ${orderCode}`
@@ -315,6 +400,8 @@ class BillingUseCase {
             await this.transactionRepo.update(tx.id, {
               status: 'SUCCESS',
               amount: finalCredit,
+              cashAmount: rawAmount,
+              bonusAmount,
               balanceBefore,
               balanceAfter: targetBalanceAfter,
               description: tx.description || `A2A ${orderCode}`
@@ -337,6 +424,8 @@ class BillingUseCase {
           claimed = await this.transactionRepo.claimPendingTransaction(tx.id, {
             status: 'SUCCESS',
             amount: finalCredit,
+            cashAmount: rawAmount,
+            bonusAmount,
             balanceBefore,
             balanceAfter: finalBalanceAfter,
             description: tx.description || `A2A ${orderCode}`
@@ -346,6 +435,8 @@ class BillingUseCase {
           await this.transactionRepo.update(tx.id, {
             status: 'SUCCESS',
             amount: finalCredit,
+            cashAmount: rawAmount,
+            bonusAmount,
             balanceBefore,
             balanceAfter: finalBalanceAfter,
             description: tx.description || `A2A ${orderCode}`
@@ -365,7 +456,7 @@ class BillingUseCase {
           } catch (e) {}
         }
       }
-    } else if (orderData && (orderData.status === 'CANCELLED' || orderData.status === 'FAILED')) {
+    } else if (orderData && (gwStatus === 'CANCELLED' || gwStatus === 'FAILED')) {
       if (this.transactionRepo.claimPendingTransaction) {
         await this.transactionRepo.claimPendingTransaction(tx.id, { status: 'CANCELLED' });
       } else if (tx.status === 'PENDING') {
@@ -376,8 +467,8 @@ class BillingUseCase {
     const updatedUser = await this.userRepo.findById(userId);
 
     return {
-      orderCode: orderData.orderCode || orderCode,
-      status: orderData.status,
+      orderCode: orderData?.orderCode || orderCode,
+      status: orderData?.status || tx.status,
       amount: rawAmount,
       isNewCredit,
       bonusAmount,
@@ -438,8 +529,9 @@ class BillingUseCase {
       return { success: true, message: 'Bỏ qua thanh toán không thành công' };
     }
 
-    const { orderCode, amount } = data;
-    if (!orderCode || !amount || Number(amount) <= 0) {
+    const { orderCode } = data;
+    const paidAmount = this._parsePositivePayOsAmount(data.amount);
+    if (!orderCode || paidAmount === null) {
       return { success: false, message: 'Dữ liệu giao dịch webhook không hợp lệ' };
     }
 
@@ -456,6 +548,11 @@ class BillingUseCase {
       return { success: true, message: 'Đơn hàng đã được xử lý trước đó' };
     }
 
+    const expectedCash = Number(matchedTx.cashAmount) > 0 ? Number(matchedTx.cashAmount) : 0;
+    if (expectedCash > 0 && paidAmount < expectedCash) {
+      return { success: false, message: 'Số tiền thanh toán thực tế nhỏ hơn số tiền đơn hàng' };
+    }
+
     const targetUser = await this.userRepo.findById(targetUserId);
     if (!targetUser) {
       return { success: false, message: 'User not found' };
@@ -465,15 +562,15 @@ class BillingUseCase {
     try {
       const policy = await this.getTopupPolicy();
       const eligibleTiers = (policy.bonusTiers || [])
-        .filter(t => amount >= t.minAmount)
+        .filter(t => paidAmount >= t.minAmount)
         .sort((a, b) => b.minAmount - a.minAmount);
       if (eligibleTiers.length > 0) {
         bonusPercent = eligibleTiers[0].bonusPercent;
       }
     } catch (e) {}
 
-    const bonusAmount = bonusPercent > 0 ? Math.round(amount * (bonusPercent / 100)) : 0;
-    const finalCredit = amount + bonusAmount;
+    const bonusAmount = bonusPercent > 0 ? Math.round(paidAmount * (bonusPercent / 100)) : 0;
+    const finalCredit = paidAmount + bonusAmount;
 
     // Chống Race Condition: Atomic claim transaction from PENDING to SUCCESS within ACID DB Transaction
     let claimed = false;
@@ -490,6 +587,8 @@ class BillingUseCase {
           txClaimed = await this.transactionRepo.claimPendingTransaction(matchedTx.id, {
             status: 'SUCCESS',
             amount: finalCredit,
+            cashAmount: paidAmount,
+            bonusAmount,
             balanceBefore: currentBalance,
             balanceAfter: targetBalanceAfter,
             description: matchedTx.description || `A2A ${orderCode}`
@@ -499,6 +598,8 @@ class BillingUseCase {
           await this.transactionRepo.update(matchedTx.id, {
             status: 'SUCCESS',
             amount: finalCredit,
+            cashAmount: paidAmount,
+            bonusAmount,
             balanceBefore: currentBalance,
             balanceAfter: targetBalanceAfter,
             description: matchedTx.description || `A2A ${orderCode}`
@@ -521,6 +622,8 @@ class BillingUseCase {
         claimed = await this.transactionRepo.claimPendingTransaction(matchedTx.id, {
           status: 'SUCCESS',
           amount: finalCredit,
+          cashAmount: paidAmount,
+          bonusAmount,
           balanceBefore,
           balanceAfter: finalBalanceAfter,
           description: matchedTx.description || `A2A ${orderCode}`
@@ -530,9 +633,10 @@ class BillingUseCase {
         await this.transactionRepo.update(matchedTx.id, {
           status: 'SUCCESS',
           amount: finalCredit,
+          cashAmount: paidAmount,
+          bonusAmount,
           balanceBefore,
-          balanceAfter,
-          finalBalanceAfter,
+          balanceAfter: finalBalanceAfter,
           description: matchedTx.description || `A2A ${orderCode}`
         });
       }
@@ -556,61 +660,48 @@ class BillingUseCase {
   }
 
   /**
-   * Admin adjusts balance for a user in database
+   * Admin adjusts balance for a user in database (delegates to ACID AdminAdjustBalanceUseCase)
    */
-  async adminAdjustBalance({ adminUserId, targetUserId, amount, reason = '' }) {
-    if (!targetUserId) throw new BadRequestException('Vui lòng chọn người dùng cần nạp/trừ tiền!');
-    const diff = parseInt(amount, 10);
-    if (!diff || diff === 0) throw new BadRequestException('Số tiền điều chỉnh phải khác 0!');
-
-    const targetUser = await this.userRepo.findById(targetUserId);
-    if (!targetUser) throw new BadRequestException('Người dùng không tồn tại trong hệ thống!');
-
-    const balanceBefore = targetUser.balance;
-    const balanceAfter = Math.max(0, balanceBefore + diff);
-
-    await this.userRepo.updateBalance(targetUserId, diff);
-
-    const desc = reason ? `Admin điều chỉnh: ${reason}` : (diff > 0 ? 'Admin cộng tiền vào tài khoản' : 'Admin trừ tiền tài khoản');
-    const tx = new Transaction({
-      userId: targetUserId,
-      type: diff >= 0 ? 'TOPUP' : 'REFUND',
-      amount: diff,
-      balanceBefore,
-      balanceAfter,
-      description: desc,
-      status: 'SUCCESS'
-    });
-    await this.transactionRepo.save(tx);
-
-    if (this.sseEventBus) {
-      try {
-        this.sseEventBus.broadcast('balance-updated', { userId: targetUserId, newBalance: balanceAfter });
-      } catch (e) {}
-    }
-
-    return {
-      userId: targetUserId,
-      balance: balanceAfter,
-      adjustedAmount: diff,
-      transaction: tx.toPublicJson()
-    };
+  async adminAdjustBalance(params) {
+    return this.adminAdjustBalanceUseCase.execute(params);
   }
 
   /**
-   * Admin updates topup settings (presets, bonus tiers) in DB
+   * Admin updates topup settings (presets, bonus tiers) in DB and syncs with rental_allocation_rules
    */
-  async updateTopupSettings(settings) {
+  async updateTopupSettings(settings, actor = null) {
     if (!this.settingRepo) throw new BadRequestException('Setting repository chưa được cấu hình!');
-    const current = (await this.settingRepo.get('topup_settings')) || {};
-    const updated = {
-      ...current,
-      presets: Array.isArray(settings.presets) ? settings.presets.map(Number) : current.presets || [10000, 20000, 50000, 100000, 200000, 500000, 1000000, 2000000],
-      bonusTiers: Array.isArray(settings.bonusTiers) ? settings.bonusTiers : current.bonusTiers || [],
-      minAmount: Number(settings.minAmount || current.minAmount || 10000)
+    const exec = async () => {
+      const currentTopup = (await this.settingRepo.get('topup_settings')) || {};
+      const currentRules = (await this.settingRepo.get('rental_allocation_rules')) || {};
+      const { topupSettings, syncedRules } = validateAndNormalizeTopupSettings(settings, currentTopup, currentRules);
+
+      await this.settingRepo.set('topup_settings', topupSettings, 'Cấu hình mệnh giá nạp tiền và tỷ lệ thưởng nạp');
+      await this.settingRepo.set('rental_allocation_rules', syncedRules, 'Cấu hình bảng giá và quy tắc phân bổ bot tự động');
+
+      if (this.auditLogService && typeof this.auditLogService.log === 'function') {
+        try {
+          await this.auditLogService.log({
+            actorId: actor?.actorId || null,
+            actorEmail: actor?.actorEmail || null,
+            actorRole: actor?.actorRole || null,
+            action: 'TOPUP_SETTINGS_UPDATED',
+            targetType: 'SYSTEM_SETTING',
+            targetId: 'topup_settings',
+            beforeState: currentTopup,
+            afterState: topupSettings,
+            metadata: { syncedToRentalRules: true },
+            ipAddress: actor?.ipAddress || null
+          });
+        } catch (e) {}
+      }
+      return topupSettings;
     };
-    await this.settingRepo.set('topup_settings', updated, 'Cấu hình mệnh giá nạp tiền và tỷ lệ thưởng nạp');
-    return updated;
+
+    if (this.mutex && typeof this.mutex.runExclusive === 'function') {
+      return this.mutex.runExclusive(exec);
+    }
+    return exec();
   }
 
   async checkVoucher({ code, orderAmount = 0, userId = null }) {

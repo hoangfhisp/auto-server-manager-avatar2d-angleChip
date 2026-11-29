@@ -155,3 +155,13 @@ During Waterfall Migration, the engine **strictly preserves server assignments**
 * Accounts on server **Hoàn Mỹ (HM)** are migrated exclusively to destination proxies that have `count(HM) < 3`.
 * Accounts on server **Diệu Kỳ (DK)** are migrated exclusively to destination proxies that have `count(DK) < 3`.
 * A bot is never switched between HM and DK during migration. If no healthy proxy has capacity on the bot's current server, the bot remains in place and triggers proxy auto-renewal.
+
+
+---
+
+## Proxy Migration Logging (Updated)
+All proxy migrations are recorded in `proxy_migration_logs` via `MySqlProxyMigrationLogRepository` from 4 sources:
+1. `ProxyLifecycleCron` (4-phase lifecycle & `<= 72h` expiry evacuation)
+2. `AccountService.switchServer` (auto-evacuation when target server reaches 3/3 capacity)
+3. `ProxyService.deleteProxy` (ACID transaction evacuation)
+4. `RentSlotUseCase._moveAccountToProxy`

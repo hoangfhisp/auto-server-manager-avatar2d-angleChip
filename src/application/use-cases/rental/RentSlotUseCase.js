@@ -26,7 +26,9 @@ class RentSlotUseCase {
     settingRepo,
     mutex = null,
     multiBotManager = null,
-    proxyRepo = null
+    proxyRepo = null,
+    transactionManager = null,
+    proxyMigrationLogRepo = null
   ) {
     this.userRepo = userRepo;
     this.accountRepo = accountRepo;
@@ -37,6 +39,8 @@ class RentSlotUseCase {
     this.mutex = mutex || AsyncMutex.globalAllocationMutex || new AsyncMutex('rent-slot-use-case');
     this.multiBotManager = multiBotManager;
     this.proxyRepo = proxyRepo;
+    this.transactionManager = transactionManager;
+    this.proxyMigrationLogRepo = proxyMigrationLogRepo;
   }
 
   async execute(params) {
@@ -102,16 +106,22 @@ class RentSlotUseCase {
     }
 
     // 3. Compute Pricing & Discounts
+    if (durationMonths !== undefined && durationMonths !== null && durationMonths !== '') {
+      const parsedMonths = Number(durationMonths);
+      if (!Number.isInteger(parsedMonths) || parsedMonths <= 0) {
+        throw new BadRequestException('Thời hạn thuê (durationMonths) phải là số nguyên dương!');
+      }
+    }
     const rules = await this.allocationEngine.getAllocationRules();
     const planKey = String(plan || 'UPXU').toUpperCase();
     const planConfig = rules.plans[planKey] || rules.plans.UPXU;
-    const months = Math.max(1, parseInt(durationMonths || 1, 10));
+    const months = Math.max(1, parseInt(durationMonths ?? 1, 10));
 
-    const baseMonthlyPrice = planConfig.priceMonth || 50000;
+    const baseMonthlyPrice = planConfig.priceMonth ?? 50000;
     const subtotal = baseMonthlyPrice * months;
 
     // Duration discount %
-    const durationDiscountPercent = (rules.durationDiscounts && rules.durationDiscounts[months]) || 0;
+    const durationDiscountPercent = (rules.durationDiscounts && rules.durationDiscounts[months]) ?? 0;
     const durationSavings = Math.floor((subtotal * durationDiscountPercent) / 100);
     const amountAfterDurationDiscount = subtotal - durationSavings;
 
@@ -134,178 +144,219 @@ class RentSlotUseCase {
 
     const finalPrice = Math.max(0, amountAfterDurationDiscount - voucherSavings);
 
-    // =========================================================================
-    // BƯỚC 1: KIỂM TRA SỐ DƯ & TRỪ TIỀN VÍ KHÁCH TRƯỚC (CHẶNG CỬA AN TOÀN)
-    // =========================================================================
+    // Pre-check user balance read-only BEFORE external proxy.vn allocation
     if (user.balance < finalPrice) {
       throw new BadRequestException(
         `Số dư của bạn không đủ (${formatMoney(user.balance)}đ < ${formatMoney(finalPrice)}đ). Vui lòng nạp thêm tiền!`
       );
     }
 
-    let balanceDeducted = false;
-    const balanceBefore = user.balance;
-    const balanceAfter = balanceBefore - finalPrice;
-
-    // Trừ tiền ví của khách trước
-    await this.userRepo.updateBalance(userId, -finalPrice);
-    balanceDeducted = true;
-
+    // =========================================================================
+    // BƯỚC 1: CẤP PHÁT TÀI NGUYÊN PROXY / FILE JAR NGOÀI DB LOCK
+    // (Tránh giữ row-lock trong MySQL khi đang gọi API ngoài proxy.vn)
+    // =========================================================================
+    let allocation = null;
     try {
-      // =======================================================================
-      // BƯỚC 2: SAU KHI ĐÃ TRỪ TIỀN THÀNH CÔNG, CẤP PHÁT TÀI NGUYÊN PROXY / FILE JAR
-      // (Nếu tài khoản đã có serverId thì giữ nguyên serverId đó)
-      // =======================================================================
-      let allocation = null;
-      try {
-        const targetServerId = (serverId !== null && serverId !== undefined) ? parseInt(serverId, 10) : (existing ? existing.serverId : null);
-        allocation = await this.allocationEngine.allocateResources(planKey, months, targetServerId);
-      } catch (allocErr) {
-        console.error('❌ [RentSlotUseCase] Cấp phát Proxy/File thất bại:', allocErr.message);
-        throw new BadRequestException(
-          `Hệ thống đang khởi tạo thêm máy chủ, vui lòng thử lại sau ít phút hoặc liên hệ Admin! (Chi tiết: ${allocErr.message})`
-        );
-      }
+      const targetServerId = (serverId !== null && serverId !== undefined) ? parseInt(serverId, 10) : (existing ? existing.serverId : null);
+      allocation = await this.allocationEngine.allocateResources(planKey, months, targetServerId);
+    } catch (allocErr) {
+      console.error('❌ [RentSlotUseCase] Cấp phát Proxy/File thất bại:', allocErr.message);
+      throw new BadRequestException(
+        `Hệ thống đang khởi tạo thêm máy chủ, vui lòng thử lại sau ít phút hoặc liên hệ Admin! (Chi tiết: ${allocErr.message})`
+      );
+    }
 
-      if (!allocation || !allocation.proxyId) {
-        throw new BadRequestException(
-          'Không thể phân bổ Proxy khả dụng (Chính sách bảo vệ IP 100%). Vui lòng thử lại sau ít phút!'
-        );
-      }
+    if (!allocation || !allocation.proxyId) {
+      throw new BadRequestException(
+        'Không thể phân bổ Proxy khả dụng (Chính sách bảo vệ IP 100%). Vui lòng thử lại sau ít phút!'
+      );
+    }
 
-      // =======================================================================
-      // BƯỚC 3: GHI NHẬN GIAO DỊCH & TÍNH THỜI HẠN AN TOÀN TÀI CHÍNH
-      // =======================================================================
-      const tx = new Transaction({
+    const now = Date.now();
+    const expiresAt = new Date(now + months * 30 * 24 * 60 * 60 * 1000);
+    const newEffectivePriceMonth = Math.round(finalPrice / months);
+
+    let accountResult = null;
+    if (isReactivation && existing) {
+      existing.deletedAt = null;
+      existing.userId = userId;
+      existing.rentalPlan = planKey;
+      existing.rentalExpiresAt = expiresAt;
+      existing.effectivePriceMonth = newEffectivePriceMonth;
+      existing.proxyId = allocation.proxyId;
+      if (allocation.fileId) existing.fileId = allocation.fileId;
+      if (allocation.serverId !== undefined) existing.serverId = allocation.serverId;
+      if (allocation.serverName) existing.serverName = allocation.serverName;
+      if (password) existing.password = password;
+      if (note) existing.note = note;
+      existing.createdAt = new Date(now);
+      existing.updatedAt = new Date(now);
+      accountResult = existing;
+    } else if (isTransferToNewUser && existing) {
+      existing.userId = userId;
+      existing.deletedAt = null;
+      existing.password = password || '';
+      existing.rentalPlan = planKey;
+      existing.rentalExpiresAt = expiresAt;
+      existing.effectivePriceMonth = newEffectivePriceMonth;
+      existing.proxyId = allocation.proxyId;
+      if (allocation.fileId) existing.fileId = allocation.fileId;
+      if (allocation.serverId !== undefined) existing.serverId = allocation.serverId;
+      if (allocation.serverName) existing.serverName = allocation.serverName;
+      existing.createdAt = new Date(now);
+      existing.updatedAt = new Date(now);
+      existing.resetBotConfigurations();
+      if (note) existing.note = note;
+      accountResult = existing;
+    } else {
+      accountResult = new Account({
         userId,
-        type: 'RENTAL',
-        amount: -finalPrice,
-        balanceBefore,
-        balanceAfter,
-        description: isReactivation
-          ? `Khôi phục/Thuê lại bot ${planConfig.name} (${months} tháng) cho nick [${cleanUsername}]`
-          : (isTransferToNewUser
-            ? `Chuyển chủ & Thuê mới bot ${planConfig.name} (${months} tháng) cho nick [${cleanUsername}]`
-            : `Thuê bot ${planConfig.name} (${months} tháng) cho nick [${cleanUsername}]`),
-        voucherCode: appliedVoucher ? appliedVoucher.code : null,
-        status: 'SUCCESS'
+        username: cleanUsername,
+        password: password || '',
+        serverId: allocation.serverId,
+        serverName: allocation.serverName,
+        fileId: allocation.fileId,
+        proxyId: allocation.proxyId,
+        note: note || `Thuê gói ${planConfig.name} (${months}T)`,
+        rentalExpiresAt: expiresAt,
+        rentalPlan: planKey,
+        effectivePriceMonth: newEffectivePriceMonth,
+        isEmergencySlot: false
       });
-      await this.transactionRepo.save(tx);
+    }
 
-      if (appliedVoucher) {
-        await this.voucherRepo.incrementUsedCount(appliedVoucher.code);
-      }
+    const txDescription = isReactivation
+      ? `Khôi phục/Thuê lại bot ${planConfig.name} (${months} tháng) cho nick [${cleanUsername}]`
+      : (isTransferToNewUser
+        ? `Chuyển chủ & Thuê mới bot ${planConfig.name} (${months} tháng) cho nick [${cleanUsername}]`
+        : `Thuê bot ${planConfig.name} (${months} tháng) cho nick [${cleanUsername}]`);
 
-      const now = Date.now();
-      let expiresAt;
-      let accountResult = null;
-      let newEffectivePriceMonth;
+    // =========================================================================
+    // BƯỚC 2: THỰC THI ACID DATABASE TRANSACTION (HOẶC FALLBACK COMPENSATING)
+    // =========================================================================
+    let savedTx;
+    let balanceAfter;
 
-      if (isReactivation && existing) {
-        // CHÍNH CHỦ CŨ KHÔI PHỤC LẠI NICK
-        // Tài khoản đã từng bị hủy/xóa (đã hoàn tiền) hoặc đã hết hạn: thời hạn mới luôn tính từ thời điểm hiện tại
-        expiresAt = new Date(now + months * 30 * 24 * 60 * 60 * 1000);
-        newEffectivePriceMonth = Math.round(finalPrice / months);
+    if (this.transactionManager) {
+      const txResult = await this.transactionManager.withTransaction(async (conn) => {
+        const lockedUser = typeof this.userRepo.findByIdForUpdate === 'function'
+          ? await this.userRepo.findByIdForUpdate(userId, conn)
+          : await this.userRepo.findById(userId, conn);
 
-        existing.deletedAt = null;
-        existing.userId = userId;
-        existing.rentalPlan = planKey;
-        existing.rentalExpiresAt = expiresAt;
-        existing.effectivePriceMonth = newEffectivePriceMonth;
-        existing.proxyId = allocation.proxyId;
-        if (allocation.fileId) existing.fileId = allocation.fileId;
-        if (allocation.serverId !== undefined) existing.serverId = allocation.serverId;
-        if (allocation.serverName) existing.serverName = allocation.serverName;
-        if (password) existing.password = password;
-        if (note) existing.note = note;
-        // Bắt đầu chu kỳ thuê mới: reset createdAt để áp dụng chuẩn quy tắc minHoldHours chống spam đổi IP proxy
-        existing.createdAt = new Date(now);
-        existing.updatedAt = new Date(now);
-        // Bảo lưu nguyên vẹn 100% cấu hình bot (farmSettings, diamondSettings, fishSettings, sellOreSettings)
-
-        await this.accountRepo.save(existing);
-        accountResult = existing;
-      } else if (isTransferToNewUser && existing) {
-        // SANG TÊN ĐỔI CHỦ CHO USER MỚI (Sau khi chủ cũ bấm Xóa hoặc quá 3 ngày ân hạn)
-        if (this.multiBotManager) {
-          try { await this.multiBotManager.stopAccount(existing.id); } catch (e) {}
+        if (!lockedUser || lockedUser.status === 'BANNED') {
+          throw new BadRequestException('Tài khoản người dùng không tồn tại hoặc đã bị khóa!');
         }
-        try {
-          const allAccounts = await this.accountRepo.findAll();
-          RmsWriter.cleanAccountRmsDirs(existing, allAccounts);
-        } catch (e) {}
+        if (lockedUser.balance < finalPrice) {
+          throw new BadRequestException(
+            `Số dư của bạn không đủ (${formatMoney(lockedUser.balance)}đ < ${formatMoney(finalPrice)}đ). Vui lòng nạp thêm tiền!`
+          );
+        }
 
-        expiresAt = new Date(now + months * 30 * 24 * 60 * 60 * 1000);
-        newEffectivePriceMonth = Math.round(finalPrice / months);
+        if (appliedVoucher) {
+          const userUsage = await this.transactionRepo.countVoucherUsesByUser(userId, appliedVoucher.code, conn);
+          if (userUsage >= appliedVoucher.maxUsesPerUser) {
+            throw new BadRequestException(`Bạn đã sử dụng mã giảm giá [${appliedVoucher.code}] đạt giới hạn cho phép (${appliedVoucher.maxUsesPerUser} lần/tài khoản)!`);
+          }
+          if (typeof this.voucherRepo.incrementUsedCountAtomic === 'function') {
+            const incremented = await this.voucherRepo.incrementUsedCountAtomic(appliedVoucher.code, conn);
+            if (!incremented) {
+              throw new BadRequestException(`Mã giảm giá [${appliedVoucher.code}] đã hết lượt sử dụng hoặc hết hạn!`);
+            }
+          } else if (typeof this.voucherRepo.incrementUsedCount === 'function') {
+            await this.voucherRepo.incrementUsedCount(appliedVoucher.code, conn);
+          }
+        }
 
-        existing.userId = userId;
-        existing.deletedAt = null;
-        existing.password = password || '';
-        existing.rentalPlan = planKey;
-        existing.rentalExpiresAt = expiresAt;
-        existing.effectivePriceMonth = newEffectivePriceMonth;
-        existing.proxyId = allocation.proxyId;
-        if (allocation.fileId) existing.fileId = allocation.fileId;
-        if (allocation.serverId !== undefined) existing.serverId = allocation.serverId;
-        if (allocation.serverName) existing.serverName = allocation.serverName;
-        existing.createdAt = new Date(now);
-        existing.updatedAt = new Date(now);
-        existing.resetBotConfigurations();
-        if (note) existing.note = note;
+        const balanceBefore = lockedUser.balance;
+        const nextBalance = balanceBefore - finalPrice;
 
-        await this.accountRepo.save(existing);
-        accountResult = existing;
-      } else {
-        // TẠO NICK MỚI HOÀN TOÀN
-        expiresAt = new Date(now + months * 30 * 24 * 60 * 60 * 1000);
-        newEffectivePriceMonth = Math.round(finalPrice / months);
-        const newAccount = new Account({
+        await this.userRepo.updateBalance(userId, -finalPrice, conn);
+        await this.accountRepo.save(accountResult, conn);
+
+        const tx = new Transaction({
           userId,
-          username: cleanUsername,
-          password: password || '',
-          serverId: allocation.serverId,
-          serverName: allocation.serverName,
-          fileId: allocation.fileId,
-          proxyId: allocation.proxyId,
-          note: note || `Thuê gói ${planConfig.name} (${months}T)`,
-          rentalExpiresAt: expiresAt,
-          rentalPlan: planKey,
-          effectivePriceMonth: newEffectivePriceMonth,
-          isEmergencySlot: false
+          accountId: accountResult.id,
+          type: 'RENTAL',
+          amount: -finalPrice,
+          balanceBefore,
+          balanceAfter: nextBalance,
+          description: txDescription,
+          voucherCode: appliedVoucher ? appliedVoucher.code : null,
+          status: 'SUCCESS'
         });
+        await this.transactionRepo.save(tx, conn);
 
-        await this.accountRepo.save(newAccount);
-        accountResult = newAccount;
-      }
+        return { tx, balanceAfter: nextBalance };
+      });
 
-      return {
-        account: accountResult.toPublicJson(),
-        transaction: tx.toPublicJson(),
-        remainingBalance: balanceAfter,
-        isReactivated: isReactivation,
-        isTransferred: isTransferToNewUser,
-        pricing: {
-          subtotal,
-          durationDiscountPercent,
-          durationSavings,
-          voucherSavings,
-          finalPrice
+      savedTx = txResult.tx;
+      balanceAfter = txResult.balanceAfter;
+    } else {
+      // Fallback mode for legacy unit tests without transactionManager
+      const balanceBefore = user.balance;
+      balanceAfter = balanceBefore - finalPrice;
+      await this.userRepo.updateBalance(userId, -finalPrice);
+      try {
+        if (appliedVoucher) {
+          if (typeof this.voucherRepo.incrementUsedCountAtomic === 'function') {
+            const incremented = await this.voucherRepo.incrementUsedCountAtomic(appliedVoucher.code);
+            if (!incremented) {
+              throw new BadRequestException(`Mã giảm giá [${appliedVoucher.code}] đã hết lượt sử dụng hoặc hết hạn!`);
+            }
+          } else if (typeof this.voucherRepo.incrementUsedCount === 'function') {
+            await this.voucherRepo.incrementUsedCount(appliedVoucher.code);
+          }
         }
-      };
-    } catch (err) {
-      // =======================================================================
-      // BƯỚC 4: ROLLBACK HOÀN TIỀN 100% NẾU CẤP PHÁT HOẶC LƯU DỮ LIỆU THẤT BẠI
-      // =======================================================================
-      if (balanceDeducted) {
+        await this.accountRepo.save(accountResult);
+        savedTx = new Transaction({
+          userId,
+          accountId: accountResult.id,
+          type: 'RENTAL',
+          amount: -finalPrice,
+          balanceBefore,
+          balanceAfter,
+          description: txDescription,
+          voucherCode: appliedVoucher ? appliedVoucher.code : null,
+          status: 'SUCCESS'
+        });
+        await this.transactionRepo.save(savedTx);
+      } catch (err) {
         try {
           await this.userRepo.updateBalance(userId, finalPrice);
-          console.log(`↩️ [RentSlotUseCase] ĐÃ HOÀN TRẢ LẠI ${finalPrice}đ CHO USER [${userId}] do lỗi: ${err.message}`);
         } catch (rbErr) {
           console.error(`🚨 [RentSlotUseCase] NGUY HIỂM: Rollback tiền thất bại cho user [${userId}]:`, rbErr.message);
         }
+        throw err;
       }
-      throw err;
     }
+
+    // =========================================================================
+    // BƯỚC 3: POST-COMMIT SIDE EFFECTS (Dừng bot cũ & Dọn RMS khi sang tên)
+    // =========================================================================
+    if (isTransferToNewUser && existing) {
+      if (this.multiBotManager) {
+        try { await this.multiBotManager.stopAccount(existing.id); } catch (e) {}
+      }
+      try {
+        const allAccounts = await this.accountRepo.findAll();
+        RmsWriter.cleanAccountRmsDirs(existing, allAccounts);
+      } catch (e) {}
+    }
+
+    return {
+      account: accountResult.toPublicJson(),
+      transaction: savedTx.toPublicJson(),
+      remainingBalance: balanceAfter,
+      isReactivated: isReactivation,
+      isTransferred: isTransferToNewUser,
+      pricing: {
+        subtotal,
+        durationDiscountPercent,
+        durationSavings,
+        voucherSavings,
+        finalPrice
+      }
+    };
   }
 
   async renewSlot(params) {
@@ -324,14 +375,20 @@ class RentSlotUseCase {
     const user = await this.userRepo.findById(userId);
     if (!user || user.status === 'BANNED') throw new BadRequestException('Tài khoản bị khóa!');
 
+    if (durationMonths !== undefined && durationMonths !== null && durationMonths !== '') {
+      const parsedMonths = Number(durationMonths);
+      if (!Number.isInteger(parsedMonths) || parsedMonths <= 0) {
+        throw new BadRequestException('Thời hạn thuê (durationMonths) phải là số nguyên dương!');
+      }
+    }
     const rules = await this.allocationEngine.getAllocationRules();
     const currentPlanKey = account.rentalPlan || 'UPXU';
     const targetPlanKey = String(newPlan || currentPlanKey).toUpperCase();
     const planConfig = rules.plans[targetPlanKey] || rules.plans.UPXU;
-    const months = Math.max(1, parseInt(durationMonths || 1, 10));
+    const months = Math.max(1, parseInt(durationMonths ?? 1, 10));
 
-    const subtotal = (planConfig.priceMonth || 50000) * months;
-    const durationDiscountPercent = (rules.durationDiscounts && rules.durationDiscounts[months]) || 0;
+    const subtotal = (planConfig.priceMonth ?? 50000) * months;
+    const durationDiscountPercent = (rules.durationDiscounts && rules.durationDiscounts[months]) ?? 0;
     const durationSavings = Math.floor((subtotal * durationDiscountPercent) / 100);
     const amountAfterDurationDiscount = subtotal - durationSavings;
 
@@ -356,113 +413,208 @@ class RentSlotUseCase {
       throw new BadRequestException(`Số dư không đủ (${formatMoney(user.balance)}đ < ${formatMoney(finalPrice)}đ)!`);
     }
 
-    const balanceBefore = user.balance;
-    const balanceAfter = balanceBefore - finalPrice;
-    await this.userRepo.updateBalance(userId, -finalPrice);
+    // 1. Tính toán thời hạn gia hạn & cấp phát proxy (nếu cần) TRƯỚC KHI mở DB transaction
+    const now = Date.now();
+    const currentExpiry = account.rentalExpiresAt ? new Date(account.rentalExpiresAt).getTime() : 0;
+    const remainingMs = Math.max(0, currentExpiry - now);
+    let newExpiresAt;
+    let newEffectivePriceMonth;
 
-    try {
-      // 1. Tính toán thời hạn gia hạn an toàn tài chính (Vá lỗ hổng khi đổi gói)
-      const now = Date.now();
-      const currentExpiry = account.rentalExpiresAt ? new Date(account.rentalExpiresAt).getTime() : 0;
-      const remainingMs = Math.max(0, currentExpiry - now);
-      let newExpiresAt;
-      let newEffectivePriceMonth;
+    if (remainingMs > 0 && targetPlanKey !== currentPlanKey) {
+      const oldPlanConfig = rules.plans[currentPlanKey] || rules.plans.UPXU;
+      const oldEffectivePrice = account.effectivePriceMonth ?? oldPlanConfig.priceMonth ?? 50000;
+      const newMonthlyPrice = planConfig.priceMonth ?? 50000;
 
-      if (remainingMs > 0 && targetPlanKey !== currentPlanKey) {
-        const oldPlanConfig = rules.plans[currentPlanKey] || rules.plans.UPXU;
-        const oldEffectivePrice = account.effectivePriceMonth || oldPlanConfig.priceMonth || 50000;
-        const newMonthlyPrice = planConfig.priceMonth || 50000;
+      const convertedRemainingMs = newMonthlyPrice > 0
+        ? Math.floor(remainingMs * (oldEffectivePrice / newMonthlyPrice))
+        : remainingMs;
+      newExpiresAt = new Date(now + convertedRemainingMs + months * 30 * 24 * 60 * 60 * 1000);
 
-        const convertedRemainingMs = Math.floor(remainingMs * (oldEffectivePrice / newMonthlyPrice));
-        newExpiresAt = new Date(now + convertedRemainingMs + months * 30 * 24 * 60 * 60 * 1000);
-
-        const oldRemainingValue = (remainingMs / (30 * 86400000)) * oldEffectivePrice;
-        const totalNewMs = convertedRemainingMs + months * 30 * 86400000;
-        newEffectivePriceMonth = Math.round((oldRemainingValue + finalPrice) / (totalNewMs / (30 * 86400000)));
-
-        console.log(`🔄 [RentSlotUseCase] Gia hạn đổi gói [${currentPlanKey} -> ${targetPlanKey}] cho nick [${account.username}]. Đơn giá thực tế cũ: ${oldEffectivePrice}đ/tháng. Ngày dư quy đổi: ${Math.round(convertedRemainingMs / 86400000)} ngày.`);
-      } else if (remainingMs > 0) {
-        newExpiresAt = new Date(currentExpiry + months * 30 * 24 * 60 * 60 * 1000);
-        const oldPlanConfig = rules.plans[currentPlanKey] || rules.plans.UPXU;
-        const oldEffectivePrice = account.effectivePriceMonth || oldPlanConfig.priceMonth || 50000;
-        const oldRemainingValue = (remainingMs / (30 * 86400000)) * oldEffectivePrice;
-        const totalNewMs = remainingMs + months * 30 * 86400000;
-        newEffectivePriceMonth = Math.round((oldRemainingValue + finalPrice) / (totalNewMs / (30 * 86400000)));
-      } else {
-        newExpiresAt = new Date(now + months * 30 * 24 * 60 * 60 * 1000);
-        newEffectivePriceMonth = Math.round(finalPrice / months);
-      }
-
-      account.rentalPlan = targetPlanKey;
-      account.rentalExpiresAt = newExpiresAt;
-      account.effectivePriceMonth = newEffectivePriceMonth;
-
-      // 2. Cấp phát lại Proxy / File bot nếu đổi gói hoặc mất ghế
-      let needsNewAllocation = (targetPlanKey !== currentPlanKey);
-      let currentProxy = account.proxyId ? await this.proxyRepo.findById(account.proxyId) : null;
-
-      if (!currentProxy || currentProxy.status === 'EXPIRED' || currentProxy.isExpired) {
-        needsNewAllocation = true;
-      } else if (!needsNewAllocation) {
-        const allAccounts = await this.accountRepo.findAll();
-        const otherLivingOnProxy = allAccounts.filter(a => a.proxyId === currentProxy.id && a.id !== account.id && !a.isRentalExpired());
-        const targetSId = parseInt(account.serverId, 10) === 1 ? 1 : 0;
-        const sameServerOnProxy = otherLivingOnProxy.filter(a => (parseInt(a.serverId, 10) === 1 ? 1 : 0) === targetSId).length;
-
-        if (otherLivingOnProxy.length >= 6 || sameServerOnProxy >= 3) {
-          needsNewAllocation = true;
-        }
-      }
-
-      if (needsNewAllocation) {
-        console.log(`🔀 [RentSlotUseCase] Cấp phát lại tài nguyên cho [${account.username}] (Đổi gói hoặc đổi Proxy)...`);
-        const allocation = await this.allocationEngine.allocateResources(targetPlanKey, newExpiresAt, account.serverId);
-        account.proxyId = allocation.proxyId;
-        if (allocation.fileId) account.fileId = allocation.fileId;
-        if (this.multiBotManager && this.multiBotManager.isAccountRunning(account.id)) {
-          try {
-            await this.multiBotManager.restartAccount(account.id);
-          } catch (e) {}
-        }
-      } else {
-        await this._evacuateAccountIfNeeded(account, months);
-      }
-
-      const tx = new Transaction({
-        userId,
-        type: 'RENEWAL',
-        amount: -finalPrice,
-        balanceBefore,
-        balanceAfter,
-        description: targetPlanKey !== currentPlanKey
-          ? `Đổi sang gói ${planConfig.name} & Gia hạn (${months} tháng) cho nick [${account.username}]`
-          : `Gia hạn bot ${planConfig.name} (${months} tháng) cho nick [${account.username}]`,
-        voucherCode: appliedVoucher ? appliedVoucher.code : null,
-        status: 'SUCCESS'
-      });
-      await this.transactionRepo.save(tx);
-
-      if (appliedVoucher) {
-        await this.voucherRepo.incrementUsedCount(appliedVoucher.code);
-      }
-
-      await this.accountRepo.save(account);
-
-      return {
-        account: account.toPublicJson(),
-        transaction: tx.toPublicJson(),
-        remainingBalance: balanceAfter
-      };
-    } catch (err) {
-      // Rollback tiền ví nếu cấp phát hoặc xử lý gia hạn thất bại
-      try {
-        await this.userRepo.updateBalance(userId, finalPrice);
-        console.log(`↩️ [RentSlotUseCase] ĐÃ HOÀN TRẢ LẠI ${finalPrice}đ CHO USER [${userId}] do lỗi gia hạn: ${err.message}`);
-      } catch (rbErr) {
-        console.error(`🚨 [RentSlotUseCase] Lỗi rollback tiền cho user [${userId}]:`, rbErr.message);
-      }
-      throw err;
+      const oldRemainingValue = (remainingMs / (30 * 86400000)) * oldEffectivePrice;
+      const totalNewMs = convertedRemainingMs + months * 30 * 86400000;
+      newEffectivePriceMonth = Math.round((oldRemainingValue + finalPrice) / (totalNewMs / (30 * 86400000)));
+    } else if (remainingMs > 0) {
+      newExpiresAt = new Date(currentExpiry + months * 30 * 24 * 60 * 60 * 1000);
+      const oldPlanConfig = rules.plans[currentPlanKey] || rules.plans.UPXU;
+      const oldEffectivePrice = account.effectivePriceMonth ?? oldPlanConfig.priceMonth ?? 50000;
+      const oldRemainingValue = (remainingMs / (30 * 86400000)) * oldEffectivePrice;
+      const totalNewMs = remainingMs + months * 30 * 86400000;
+      newEffectivePriceMonth = Math.round((oldRemainingValue + finalPrice) / (totalNewMs / (30 * 86400000)));
+    } else {
+      newExpiresAt = new Date(now + months * 30 * 24 * 60 * 60 * 1000);
+      newEffectivePriceMonth = Math.round(finalPrice / months);
     }
+
+    account.rentalPlan = targetPlanKey;
+    account.rentalExpiresAt = newExpiresAt;
+    account.effectivePriceMonth = newEffectivePriceMonth;
+
+    let needsNewAllocation = (targetPlanKey !== currentPlanKey);
+    const currentProxy = account.proxyId ? await this.proxyRepo.findById(account.proxyId) : null;
+
+    if (!currentProxy || currentProxy.status === 'EXPIRED' || currentProxy.isExpired) {
+      needsNewAllocation = true;
+    } else if (!needsNewAllocation) {
+      const allAccounts = await this.accountRepo.findAll();
+      const otherLivingOnProxy = allAccounts.filter(a => a.proxyId === currentProxy.id && a.id !== account.id && !a.isRentalExpired());
+      const targetSId = parseInt(account.serverId, 10) === 1 ? 1 : 0;
+      const sameServerOnProxy = otherLivingOnProxy.filter(a => (parseInt(a.serverId, 10) === 1 ? 1 : 0) === targetSId).length;
+
+      if (otherLivingOnProxy.length >= 6 || sameServerOnProxy >= 3) {
+        needsNewAllocation = true;
+      }
+    }
+
+    const previousProxyId = account.proxyId || null;
+    const previousServerId = parseInt(account.serverId, 10) === 1 ? 1 : 0;
+
+    if (needsNewAllocation) {
+      const allocation = await this.allocationEngine.allocateResources(targetPlanKey, newExpiresAt, account.serverId);
+      account.proxyId = allocation.proxyId;
+      if (allocation.fileId) account.fileId = allocation.fileId;
+    }
+
+    const migratedDuringRenew = Boolean(
+      needsNewAllocation && previousProxyId && account.proxyId && previousProxyId !== account.proxyId
+    );
+
+    const renewDesc = targetPlanKey !== currentPlanKey
+      ? `Đổi sang gói ${planConfig.name} & Gia hạn (${months} tháng) cho nick [${account.username}]`
+      : `Gia hạn bot ${planConfig.name} (${months} tháng) cho nick [${account.username}]`;
+
+    // 2. ACID DB Transaction
+    let savedTx;
+    let balanceAfter;
+
+    if (this.transactionManager) {
+      const txResult = await this.transactionManager.withTransaction(async (conn) => {
+        const lockedUser = typeof this.userRepo.findByIdForUpdate === 'function'
+          ? await this.userRepo.findByIdForUpdate(userId, conn)
+          : await this.userRepo.findById(userId, conn);
+
+        if (!lockedUser || lockedUser.status === 'BANNED') {
+          throw new BadRequestException('Tài khoản bị khóa!');
+        }
+        if (lockedUser.balance < finalPrice) {
+          throw new BadRequestException(`Số dư không đủ (${formatMoney(lockedUser.balance)}đ < ${formatMoney(finalPrice)}đ)!`);
+        }
+
+        if (appliedVoucher) {
+          const userUsage = await this.transactionRepo.countVoucherUsesByUser(userId, appliedVoucher.code, conn);
+          if (userUsage >= appliedVoucher.maxUsesPerUser) {
+            throw new BadRequestException(`Bạn đã sử dụng mã giảm giá [${appliedVoucher.code}] đạt giới hạn cho phép (${appliedVoucher.maxUsesPerUser} lần/tài khoản)!`);
+          }
+          if (typeof this.voucherRepo.incrementUsedCountAtomic === 'function') {
+            const incremented = await this.voucherRepo.incrementUsedCountAtomic(appliedVoucher.code, conn);
+            if (!incremented) {
+              throw new BadRequestException(`Mã giảm giá [${appliedVoucher.code}] đã hết lượt sử dụng hoặc hết hạn!`);
+            }
+          } else if (typeof this.voucherRepo.incrementUsedCount === 'function') {
+            await this.voucherRepo.incrementUsedCount(appliedVoucher.code, conn);
+          }
+        }
+
+        const balanceBefore = lockedUser.balance;
+        const nextBalance = balanceBefore - finalPrice;
+
+        await this.userRepo.updateBalance(userId, -finalPrice, conn);
+        await this.accountRepo.save(account, conn);
+
+        if (migratedDuringRenew && this.proxyMigrationLogRepo && typeof this.proxyMigrationLogRepo.save === 'function') {
+          await this.proxyMigrationLogRepo.save({
+            accountId: account.id,
+            fromProxyId: previousProxyId,
+            toProxyId: account.proxyId,
+            fromServerId: previousServerId,
+            toServerId: parseInt(account.serverId, 10) === 1 ? 1 : 0,
+            isEmergency: Boolean(account.isEmergencySlot),
+            reason: 'Cấp phát lại Proxy khi gia hạn / đổi gói'
+          }, conn);
+        }
+
+        const tx = new Transaction({
+          userId,
+          accountId: account.id,
+          type: 'RENEWAL',
+          amount: -finalPrice,
+          balanceBefore,
+          balanceAfter: nextBalance,
+          description: renewDesc,
+          voucherCode: appliedVoucher ? appliedVoucher.code : null,
+          status: 'SUCCESS'
+        });
+        await this.transactionRepo.save(tx, conn);
+
+        return { tx, balanceAfter: nextBalance };
+      });
+
+      savedTx = txResult.tx;
+      balanceAfter = txResult.balanceAfter;
+    } else {
+      const balanceBefore = user.balance;
+      balanceAfter = balanceBefore - finalPrice;
+      await this.userRepo.updateBalance(userId, -finalPrice);
+      try {
+        if (appliedVoucher) {
+          if (typeof this.voucherRepo.incrementUsedCountAtomic === 'function') {
+            const incremented = await this.voucherRepo.incrementUsedCountAtomic(appliedVoucher.code);
+            if (!incremented) {
+              throw new BadRequestException(`Mã giảm giá [${appliedVoucher.code}] đã hết lượt sử dụng hoặc hết hạn!`);
+            }
+          } else if (typeof this.voucherRepo.incrementUsedCount === 'function') {
+            await this.voucherRepo.incrementUsedCount(appliedVoucher.code);
+          }
+        }
+        await this.accountRepo.save(account);
+        if (migratedDuringRenew && this.proxyMigrationLogRepo && typeof this.proxyMigrationLogRepo.save === 'function') {
+          await this.proxyMigrationLogRepo.save({
+            accountId: account.id,
+            fromProxyId: previousProxyId,
+            toProxyId: account.proxyId,
+            fromServerId: previousServerId,
+            toServerId: parseInt(account.serverId, 10) === 1 ? 1 : 0,
+            isEmergency: Boolean(account.isEmergencySlot),
+            reason: 'Cấp phát lại Proxy khi gia hạn / đổi gói'
+          });
+        }
+        savedTx = new Transaction({
+          userId,
+          accountId: account.id,
+          type: 'RENEWAL',
+          amount: -finalPrice,
+          balanceBefore,
+          balanceAfter,
+          description: renewDesc,
+          voucherCode: appliedVoucher ? appliedVoucher.code : null,
+          status: 'SUCCESS'
+        });
+        await this.transactionRepo.save(savedTx);
+      } catch (err) {
+        try {
+          await this.userRepo.updateBalance(userId, finalPrice);
+        } catch (rbErr) {
+          console.error(`🚨 [RentSlotUseCase] Lỗi rollback tiền cho user [${userId}]:`, rbErr.message);
+        }
+        throw err;
+      }
+    }
+
+    // 3. Post-commit side effects (restart / evacuate)
+    if (needsNewAllocation) {
+      if (this.multiBotManager && this.multiBotManager.isAccountRunning(account.id)) {
+        try {
+          await this.multiBotManager.restartAccount(account.id);
+        } catch (e) {}
+      }
+    } else {
+      await this._evacuateAccountIfNeeded(account, months);
+    }
+
+    return {
+      account: account.toPublicJson(),
+      transaction: savedTx.toPublicJson(),
+      remainingBalance: balanceAfter
+    };
   }
 
   /**
@@ -509,11 +661,30 @@ class RentSlotUseCase {
   }
 
   async _moveAccountToProxy(account, targetProxy, reason = '') {
+    const fromProxyId = account.proxyId || '';
+    const fromServerId = parseInt(account.serverId, 10) === 1 ? 1 : 0;
+
     account.proxyId = targetProxy.id;
     account.isEmergencySlot = false;
 
     // Giữ nguyên Server gốc của tài khoản, lưu DB
     await this.accountRepo.save(account);
+
+    if (this.proxyMigrationLogRepo && typeof this.proxyMigrationLogRepo.save === 'function' && fromProxyId !== targetProxy.id) {
+      try {
+        await this.proxyMigrationLogRepo.save({
+          accountId: account.id,
+          fromProxyId,
+          toProxyId: targetProxy.id,
+          fromServerId,
+          toServerId: parseInt(account.serverId, 10) === 1 ? 1 : 0,
+          isEmergency: false,
+          reason: reason || 'Di tản từ Proxy DRAINING sang slot trống khi gia hạn'
+        });
+      } catch (logErr) {
+        console.warn('[RentSlotUseCase] Không thể ghi proxy migration log:', logErr.message);
+      }
+    }
 
     // Restart bot process if running
     if (this.multiBotManager && this.multiBotManager.isAccountRunning(account.id)) {

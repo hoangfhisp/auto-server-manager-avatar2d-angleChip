@@ -27,7 +27,7 @@ class FileController {
   broadcastChange() {
     if (this.sseEventBus) {
       try {
-        this.sseEventBus.broadcast('bot-status-changed', { timestamp: Date.now() });
+        this.sseEventBus.broadcast('bot-status-changed', { timestamp: Date.now(), adminOnly: true });
       } catch (e) {}
     }
   }

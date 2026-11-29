@@ -190,3 +190,12 @@ The system does not require manual `.sql` migration scripts to run upon deployme
 2. Compares declarative table definitions in `CodeFirstSchema.js` against MySQL `information_schema.columns`.
 3. Safely executes non-destructive `ALTER TABLE ADD COLUMN` or `CREATE TABLE` commands.
 4. Auto-seeds default administrative credentials and initial bot file profiles if the database is newly initialized.
+
+
+---
+
+## Schema Updates & BI Indexes (Updated)
+- **New Table `audit_logs`**: Append-only governance log (`id`, `actor_id`, `action`, `target_type`, `target_id`, `metadata_json`, `ip_address`, `created_at`) with secret redaction.
+- **Extended `transactions`**: Added `ADMIN_CREDIT`, `ADMIN_DEBIT` types, `account_id`, `actor_id`, `show_admin_identity`, `idempotency_key`, `updated_at`, `cash_amount`, `bonus_amount`.
+- **Extended `vouchers`**: Added `updated_at`, `deleted_at` (soft-archive when `used_count > 0`).
+- **Schema Sync & FKs**: Synced `CodeFirstSchema.js` and `drizzleSchema.js` (`users.phone` UNIQUE, `system_settings.setting_value` LONGTEXT, `accounts.effective_price_month` BIGINT, `fk_transactions_user` & `fk_accounts_file` set to `ON DELETE RESTRICT`), plus 13 BI composite indexes.

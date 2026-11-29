@@ -2,11 +2,14 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert');
 const ResourceAllocationEngine = require('../src/application/services/ResourceAllocationEngine');
 const CancelSlotUseCase = require('../src/application/use-cases/rental/CancelSlotUseCase');
+const RentSlotUseCase = require('../src/application/use-cases/rental/RentSlotUseCase');
 const Account = require('../src/domain/entities/Account');
 const User = require('../src/domain/entities/User');
 const Proxy = require('../src/domain/entities/Proxy');
 const BotFile = require('../src/domain/entities/BotFile');
+const Voucher = require('../src/domain/entities/Voucher');
 const AsyncMutex = require('../src/shared/utils/AsyncMutex');
+const MockFactory = require('./helpers/mockFactory');
 
 describe('Group E & F: Rental Engine, Allocation & Concurrency Test Suite', () => {
 
@@ -208,6 +211,62 @@ describe('Group E & F: Rental Engine, Allocation & Concurrency Test Suite', () =
       // Admin user can bypass anti-spam hold
       const adminResult = await cancelUseCase.execute(mockAccount.id, 'u-admin', 'ADMIN');
       assert.strictEqual(adminResult.success, true);
+    });
+  });
+
+  describe('M1 Atomic Rental TX & Voucher Concurrency (RENT-M1-001..002)', () => {
+    it('RENT-M1-001: RentSlotUseCase enforces incrementUsedCountAtomic for maxUses=1 voucher under concurrent checkouts', async () => {
+      const user1 = new User({ id: 'u-conc-1', email: 'c1@test.local', password: 'h', balance: 100000 });
+      const user2 = new User({ id: 'u-conc-2', email: 'c2@test.local', password: 'h', balance: 100000 });
+      const userRepo = MockFactory.createMockUserRepo([user1, user2]);
+      const accountRepo = MockFactory.createMockAccountRepo();
+      const txRepo = MockFactory.createMockTransactionRepo();
+      const voucherRepo = MockFactory.createMockVoucherRepo();
+      await voucherRepo.save(new Voucher({
+        id: 'v-one-1',
+        code: 'ONLYONE',
+        discountAmount: 10000,
+        maxUses: 1,
+        maxUsesPerUser: 1,
+        isActive: true
+      }));
+
+      const allocationEngine = {
+        getAllocationRules: async () => ({
+          plans: { UPXU: { name: 'UPXU', priceMonth: 50000 } },
+          durationDiscounts: { 1: 0 }
+        }),
+        allocateResources: async () => ({
+          proxyId: 'proxy_1',
+          fileId: 'file_1',
+          serverId: 0,
+          serverName: 'Hoàn Mỹ'
+        })
+      };
+
+      const rentUseCase = new RentSlotUseCase(
+        userRepo,
+        accountRepo,
+        txRepo,
+        voucherRepo,
+        allocationEngine,
+        MockFactory.createMockSettingRepo(),
+        new AsyncMutex('test-rent-conc'),
+        null,
+        MockFactory.createMockProxyRepo(),
+        MockFactory.createMockTransactionManager()
+      );
+
+      const results = await Promise.allSettled([
+        rentUseCase.execute({ userId: 'u-conc-1', username: 'nick_conc_1', plan: 'UPXU', durationMonths: 1, voucherCode: 'ONLYONE' }),
+        rentUseCase.execute({ userId: 'u-conc-2', username: 'nick_conc_2', plan: 'UPXU', durationMonths: 1, voucherCode: 'ONLYONE' })
+      ]);
+
+      const fulfilled = results.filter(r => r.status === 'fulfilled');
+      const rejected = results.filter(r => r.status === 'rejected');
+      assert.strictEqual(fulfilled.length, 1);
+      assert.strictEqual(rejected.length, 1);
+      assert.strictEqual((await voucherRepo.findByCode('ONLYONE')).usedCount, 1);
     });
   });
 

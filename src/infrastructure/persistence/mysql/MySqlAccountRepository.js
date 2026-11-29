@@ -64,17 +64,24 @@ class MySqlAccountRepository extends IAccountRepository {
     });
   }
 
-  async findAll() {
-    const db = this._getDb();
+  async findAll(connection = null) {
+    const db = this._getDb(connection);
     const rows = await db.select().from(accounts)
       .where(isNull(accounts.deletedAt))
       .orderBy(asc(accounts.serverId), asc(accounts.username));
     return rows.map(r => this._mapRowToEntity(r));
   }
 
-  async findById(id) {
+  async findAllWithDeleted(connection = null) {
+    const db = this._getDb(connection);
+    const rows = await db.select().from(accounts)
+      .orderBy(asc(accounts.serverId), asc(accounts.username));
+    return rows.map(r => this._mapRowToEntity(r));
+  }
+
+  async findById(id, connection = null) {
     if (!id) return null;
-    const db = this._getDb();
+    const db = this._getDb(connection);
     const [row] = await db.select().from(accounts)
       .where(and(eq(accounts.id, id), isNull(accounts.deletedAt)))
       .limit(1);
@@ -98,10 +105,10 @@ class MySqlAccountRepository extends IAccountRepository {
     return rows.map(r => this._mapRowToEntity(r));
   }
 
-  async findByUsername(username, includeDeleted = false) {
+  async findByUsername(username, includeDeleted = false, connection = null) {
     if (!username) return null;
     const cleanName = String(username).trim();
-    const db = this._getDb();
+    const db = this._getDb(connection);
     const conditions = [eq(accounts.username, cleanName)];
     if (!includeDeleted) {
       conditions.push(isNull(accounts.deletedAt));
@@ -163,6 +170,10 @@ class MySqlAccountRepository extends IAccountRepository {
       })
       .where(eq(accounts.id, id));
     return true;
+  }
+
+  async softDelete(id, connection = null) {
+    return this.delete(id, connection);
   }
 
   async unlinkProxy(proxyId, connection = null) {

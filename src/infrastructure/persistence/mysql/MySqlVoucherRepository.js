@@ -1,13 +1,15 @@
+const IVoucherRepository = require('../../../domain/repositories/IVoucherRepository');
 const Voucher = require('../../../domain/entities/Voucher');
 const { vouchers } = require('../../database/drizzleSchema');
-const { eq, desc, sql } = require('drizzle-orm');
+const { eq, desc, sql, and, lt, isNull, or, gt } = require('drizzle-orm');
 
 /**
  * MySqlVoucherRepository (Infrastructure Layer - Adapter)
  * Persists and validates promotional vouchers in MySQL.
  */
-class MySqlVoucherRepository {
+class MySqlVoucherRepository extends IVoucherRepository {
   constructor(dbPool, drizzleDb = null) {
+    super();
     this.dbPool = dbPool;
     this.drizzleDb = drizzleDb;
   }
@@ -35,15 +37,21 @@ class MySqlVoucherRepository {
       usedCount: row.usedCount !== undefined ? row.usedCount : row.used_count,
       expiresAt: row.expiresAt !== undefined ? row.expiresAt : row.expires_at,
       isActive: Boolean(row.isActive !== undefined ? row.isActive : row.is_active),
-      createdAt: row.createdAt !== undefined ? row.createdAt : row.created_at
+      createdAt: row.createdAt !== undefined ? row.createdAt : row.created_at,
+      updatedAt: row.updatedAt !== undefined ? row.updatedAt : row.updated_at,
+      deletedAt: row.deletedAt !== undefined ? row.deletedAt : row.deleted_at
     });
   }
 
-  async findByCode(code) {
+  async findByCode(code, includeDeleted = false, connection = null) {
     if (!code) return null;
     const cleanCode = String(code).trim().toUpperCase();
-    const db = this._getDb();
-    const [row] = await db.select().from(vouchers).where(eq(vouchers.code, cleanCode)).limit(1);
+    const db = this._getDb(connection);
+    const conditions = [eq(vouchers.code, cleanCode)];
+    if (!includeDeleted) {
+      conditions.push(isNull(vouchers.deletedAt));
+    }
+    const [row] = await db.select().from(vouchers).where(and(...conditions)).limit(1);
     return this._mapRowToEntity(row);
   }
 
@@ -59,9 +67,34 @@ class MySqlVoucherRepository {
     return true;
   }
 
-  async findAll() {
+  async incrementUsedCountAtomic(code, connection = null) {
+    if (!code) return false;
+    const cleanCode = String(code).trim().toUpperCase();
+    const db = this._getDb(connection);
+    const [result] = await db
+      .update(vouchers)
+      .set({
+        usedCount: sql`${vouchers.usedCount} + 1`
+      })
+      .where(
+        and(
+          eq(vouchers.code, cleanCode),
+          lt(vouchers.usedCount, vouchers.maxUses),
+          eq(vouchers.isActive, true),
+          isNull(vouchers.deletedAt),
+          or(isNull(vouchers.expiresAt), gt(vouchers.expiresAt, new Date()))
+        )
+      );
+    return Boolean(result && result.affectedRows > 0);
+  }
+
+  async findAll(includeDeleted = false) {
     const db = this._getDb();
-    const rows = await db.select().from(vouchers).orderBy(desc(vouchers.createdAt));
+    let query = db.select().from(vouchers);
+    if (!includeDeleted) {
+      query = query.where(isNull(vouchers.deletedAt));
+    }
+    const rows = await query.orderBy(desc(vouchers.createdAt));
     return rows.map(r => this._mapRowToEntity(r));
   }
 
@@ -81,7 +114,8 @@ class MySqlVoucherRepository {
       maxUsesPerUser: entity.maxUsesPerUser,
       usedCount: entity.usedCount,
       expiresAt: entity.expiresAt ? new Date(entity.expiresAt) : null,
-      isActive: entity.isActive
+      isActive: entity.isActive,
+      deletedAt: entity.deletedAt ? new Date(entity.deletedAt) : null
     };
 
     await db.insert(vouchers).values(values).onDuplicateKeyUpdate({
@@ -89,6 +123,20 @@ class MySqlVoucherRepository {
     });
 
     return entity;
+  }
+
+  async softArchive(code, connection = null) {
+    const cleanCode = String(code || '').trim().toUpperCase();
+    if (!cleanCode) return false;
+    const db = this._getDb(connection);
+    const [result] = await db
+      .update(vouchers)
+      .set({
+        isActive: false,
+        deletedAt: new Date()
+      })
+      .where(eq(vouchers.code, cleanCode));
+    return Boolean(result && result.affectedRows > 0);
   }
 
   async delete(code, connection = null) {

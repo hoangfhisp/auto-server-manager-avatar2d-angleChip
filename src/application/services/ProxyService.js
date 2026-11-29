@@ -9,18 +9,19 @@ const { NotFoundException, BadRequestException } = require('../../domain/errors'
  * Multi-table delete uses MySQL Transaction; Single-table operations bypass transaction.
  */
 class ProxyService {
-  constructor(proxyRepo, accountRepo, multiBotManager, sseEventBus = null, transactionManager = null) {
+  constructor(proxyRepo, accountRepo, multiBotManager, sseEventBus = null, transactionManager = null, proxyMigrationLogRepo = null) {
     this.proxyRepo = proxyRepo;
     this.accountRepo = accountRepo;
     this.multiBotManager = multiBotManager;
     this.sseEventBus = sseEventBus || (multiBotManager ? multiBotManager.sseEventBus : null);
     this.transactionManager = transactionManager;
+    this.proxyMigrationLogRepo = proxyMigrationLogRepo;
   }
 
   broadcastChange() {
     if (this.sseEventBus) {
       try {
-        this.sseEventBus.broadcast('proxy-status-changed', { timestamp: Date.now() });
+        this.sseEventBus.broadcast('proxy-status-changed', { timestamp: Date.now(), adminOnly: true });
       } catch (e) {}
     }
   }
@@ -115,9 +116,13 @@ class ProxyService {
   async deleteProxy(id) {
     const allAccounts = await this.accountRepo.findAll();
     const accountsOnProxy = allAccounts.filter(a => a.proxyId === id);
-    const livingBots = accountsOnProxy.filter(a => !a.isRentalExpired());
+    const isExpiredFn = (a) => (typeof a.isRentalExpired === 'function'
+      ? a.isRentalExpired()
+      : Boolean(a.rentalExpiresAt && new Date(a.rentalExpiresAt).getTime() < Date.now()));
+    const livingBots = accountsOnProxy.filter(a => !isExpiredFn(a));
 
-    // 1. Thử tự động di tản các nick còn hạn sang các Proxy ACTIVE khác
+    // 1. Pre-compute full evacuation plan in memory BEFORE any DB write or bot restart
+    const plannedMoves = [];
     if (livingBots.length > 0) {
       const allProxies = await this.proxyRepo.findAll();
       const now = Date.now();
@@ -128,48 +133,31 @@ class ProxyService {
       });
 
       const stuckBots = [];
-      const currentGlobalAccounts = [...allAccounts];
+      const simulatedProxyByAccId = new Map(allAccounts.map(a => [a.id, a.proxyId]));
 
-      let deleteEvacuateStaggerMs = 0;
       for (const bot of livingBots) {
         const sId = parseInt(bot.serverId, 10) === 1 ? 1 : 0;
         const targetProxy = availableProxies.find(p => {
-          const botsOnP = currentGlobalAccounts.filter(a => a.proxyId === p.id && !a.isRentalExpired());
+          const botsOnP = allAccounts.filter(a => simulatedProxyByAccId.get(a.id) === p.id && !isExpiredFn(a));
           if (botsOnP.length >= ServerLimitRule.MAX_PER_PROXY) return false;
           const sameServer = botsOnP.filter(a => (parseInt(a.serverId, 10) === 1 ? 1 : 0) === sId).length;
           return sameServer < ServerLimitRule.MAX_PER_SERVER;
         });
 
         if (targetProxy) {
-          console.log(`🚀 [deleteProxy Evacuate] Di tản nick [${bot.username}] từ Proxy [${id}] sang Proxy [${targetProxy.id}]...`);
-          bot.proxyId = targetProxy.id;
-          await this.accountRepo.save(bot);
-
-          // Cập nhật mảng local để nick kế tiếp tính chính xác
-          const idx = currentGlobalAccounts.findIndex(a => a.id === bot.id);
-          if (idx !== -1) currentGlobalAccounts[idx] = bot;
-
-          // Nếu bot đang chạy, khởi động lại trên Proxy mới có giãn cách Staggered Delay
-          if (this.multiBotManager && this.multiBotManager.isAccountRunning(bot.id)) {
-            const thisDelay = deleteEvacuateStaggerMs;
-            deleteEvacuateStaggerMs += 3500;
-            setTimeout(async () => {
-              try {
-                if (typeof this.multiBotManager.restartAccount === 'function') {
-                  await this.multiBotManager.restartAccount(bot.id);
-                } else {
-                  await this.multiBotManager.stopAccount(bot.id);
-                  await this.multiBotManager.startAccount(bot.id);
-                }
-              } catch (e) {}
-            }, thisDelay);
-          }
+          simulatedProxyByAccId.set(bot.id, targetProxy.id);
+          plannedMoves.push({
+            bot,
+            fromProxyId: id,
+            targetProxy,
+            wasRunning: Boolean(this.multiBotManager && this.multiBotManager.isAccountRunning(bot.id))
+          });
         } else {
           stuckBots.push(bot);
         }
       }
 
-      // Nếu còn bất kỳ nick nào không thể di tản do thiếu chỗ trống trên các Proxy khác
+      // Nếu còn bất kỳ nick nào không thể di tản do thiếu chỗ trống trên các Proxy khác -> Hủy trước khi ghi DB
       if (stuckBots.length > 0) {
         throw new BadRequestException(
           `❌ Không thể xóa Proxy này! Hiện còn ${stuckBots.length} tài khoản thuê còn hạn hoạt động nhưng các Proxy ACTIVE khác không đủ slot trống để di tản (Tối đa 6 nick/proxy, 3 nick/server). Vui lòng thêm Proxy mới trước khi xóa!`
@@ -178,33 +166,77 @@ class ProxyService {
     }
 
     // 2. Dừng các nick đã hết hạn còn sót lại trên proxy này nếu đang chạy
-    const runningAccounts = this.multiBotManager ? await this.multiBotManager.getRunningAccounts() : [];
-    const runningOnProxy = runningAccounts.filter(a => a.proxyId === id);
+    const runningAccounts = this.multiBotManager && typeof this.multiBotManager.getRunningAccounts === 'function'
+      ? await this.multiBotManager.getRunningAccounts()
+      : [];
+    const runningOnProxy = runningAccounts.filter(a => a.proxyId === id && isExpiredFn(a));
     for (const acc of runningOnProxy) {
       try {
         await this.multiBotManager.stopAccount(acc.id);
       } catch (e) {}
     }
 
-    // 3. MULTI-TABLE OPERATION (2 tables) -> Use MySQL Transaction
-    if (this.transactionManager) {
-      const result = await this.transactionManager.withTransaction(async (conn) => {
-        // Table 1: Unlink proxy from accounts (chỉ còn các nick đã hết hạn hoặc không thuê)
+    // 3. MULTI-TABLE ATOMIC OPERATION (accounts, proxy_migration_logs, proxies) -> Transaction
+    const executeDbDeletes = async (conn = null) => {
+      for (const move of plannedMoves) {
+        console.log(`🚀 [deleteProxy Evacuate] Di tản nick [${move.bot.username}] từ Proxy [${move.fromProxyId}] sang Proxy [${move.targetProxy.id}]...`);
+        move.bot.proxyId = move.targetProxy.id;
+        move.bot.isEmergencySlot = false;
+        await this.accountRepo.save(move.bot, conn);
+
+        if (this.proxyMigrationLogRepo && typeof this.proxyMigrationLogRepo.save === 'function') {
+          await this.proxyMigrationLogRepo.save({
+            accountId: move.bot.id,
+            fromProxyId: move.fromProxyId,
+            toProxyId: move.targetProxy.id,
+            fromServerId: move.bot.serverId,
+            toServerId: move.bot.serverId,
+            isEmergency: false,
+            reason: 'Di tản tự động khi xóa Proxy'
+          }, conn);
+        }
+      }
+
+      if (typeof this.accountRepo.unlinkProxy === 'function') {
         await this.accountRepo.unlinkProxy(id, conn);
+      } else {
+        const movedIds = new Set(plannedMoves.map(m => m.bot.id));
+        const remainingOnProxy = allAccounts.filter(a => a.proxyId === id && !movedIds.has(a.id));
+        for (const rem of remainingOnProxy) {
+          rem.proxyId = null;
+          await this.accountRepo.save(rem, conn);
+        }
+      }
 
-        // Table 2: Delete proxy record
-        const deleted = await this.proxyRepo.delete(id, conn);
-        return deleted;
-      });
+      return await this.proxyRepo.delete(id, conn);
+    };
 
-      this.broadcastChange();
-      return result;
-    } else {
-      await this.accountRepo.unlinkProxy(id);
-      const deleted = await this.proxyRepo.delete(id);
-      this.broadcastChange();
-      return deleted;
+    const result = this.transactionManager
+      ? await this.transactionManager.withTransaction(executeDbDeletes)
+      : await executeDbDeletes(null);
+
+    // 4. Post-commit only: staggered restarts for evacuated running bots & SSE broadcast
+    let deleteEvacuateStaggerMs = 0;
+    for (const move of plannedMoves) {
+      if (move.wasRunning && this.multiBotManager) {
+        const thisDelay = deleteEvacuateStaggerMs;
+        deleteEvacuateStaggerMs += 3500;
+        const timer = setTimeout(async () => {
+          try {
+            if (typeof this.multiBotManager.restartAccount === 'function') {
+              await this.multiBotManager.restartAccount(move.bot.id);
+            } else {
+              await this.multiBotManager.stopAccount(move.bot.id);
+              await this.multiBotManager.startAccount(move.bot.id);
+            }
+          } catch (e) {}
+        }, thisDelay);
+        if (timer.unref) timer.unref();
+      }
     }
+
+    this.broadcastChange();
+    return result;
   }
 
   async testProxy(id) {

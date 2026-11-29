@@ -8,7 +8,10 @@ const LoginUserRequestDto = require('../src/application/dtos/auth/LoginUserReque
 const { validatePassword } = require('../src/domain/validation/passwordPolicy');
 const { requireRole, requireAuth } = require('../src/interfaces/http/middlewares/roleMiddleware');
 const corsMiddleware = require('../src/interfaces/http/middlewares/corsMiddleware');
+const createAuthMiddleware = require('../src/interfaces/http/middlewares/authMiddleware');
+const { defaultJwtService } = require('../src/infrastructure/security/JwtService');
 const { hashPassword, verifyPassword } = require('../src/infrastructure/security/EncryptionService');
+const { createTestServer } = require('./helpers/testServer');
 const config = require('../config');
 
 describe('Group A & B: Authentication, Security & RBAC Test Suite', () => {
@@ -336,6 +339,82 @@ describe('Group A & B: Authentication, Security & RBAC Test Suite', () => {
       const isHandled = corsMiddleware(req, res);
       assert.strictEqual(isHandled, true);
       assert.strictEqual(statusCode, 204);
+    });
+  });
+
+  describe('M1 Auth Hardening & Dead Route Removal (SEC-M1-001..005)', () => {
+    it('SEC-M1-001: removes guest fallback when system password is empty and rejects missing auth with 401', async () => {
+      let statusCode = 0;
+      let body = null;
+      const settingRepo = { get: async () => '' };
+      const authMiddleware = createAuthMiddleware(settingRepo, (res, code, data) => {
+        statusCode = code;
+        body = data;
+      });
+      const allowed = await authMiddleware({ headers: {} }, {});
+      assert.strictEqual(allowed, false);
+      assert.strictEqual(statusCode, 401);
+      assert.strictEqual(body.requiresAuth, true);
+    });
+
+    it('SEC-M1-002: rejects JWT when user.role differs from decoded.role or tokenVersion is revoked', async () => {
+      let statusCode = 0;
+      const user = new User({
+        id: 'u-hard-1',
+        email: 'hard@test.local',
+        password: 'hash',
+        role: 'USER',
+        status: 'ACTIVE',
+        tokenVersion: 2
+      });
+      const userRepo = { findById: async () => user };
+      const authMiddleware = createAuthMiddleware({ get: async () => '' }, (res, code) => {
+        statusCode = code;
+      }, userRepo);
+
+      // 1. Stale tokenVersion (1 vs 2) -> 401
+      const staleTvToken = defaultJwtService.generateAccessToken({ id: user.id, email: user.email, role: 'USER', tokenVersion: 1 });
+      const res1 = await authMiddleware({ headers: { authorization: `Bearer ${staleTvToken}` } }, {});
+      assert.strictEqual(res1, false);
+      assert.strictEqual(statusCode, 401);
+
+      // 2. Role mismatch (decoded ADMIN vs DB USER) -> 401
+      statusCode = 0;
+      const mismatchedRoleToken = defaultJwtService.generateAccessToken({ id: user.id, email: user.email, role: 'ADMIN', tokenVersion: 2 });
+      const res2 = await authMiddleware({ headers: { authorization: `Bearer ${mismatchedRoleToken}` } }, {});
+      assert.strictEqual(res2, false);
+      assert.strictEqual(statusCode, 401);
+
+      // 3. Matching role + tokenVersion -> true
+      const validToken = defaultJwtService.generateAccessToken(user);
+      const res3 = await authMiddleware({ headers: { authorization: `Bearer ${validToken}` } }, {});
+      assert.strictEqual(res3, true);
+    });
+
+    it('SEC-M1-003: /api/auth/verify rejects empty system password and dead RMS routes return 404', async () => {
+      const serverCtx = await createTestServer();
+      try {
+        const admin = new User({
+          id: 'u-dead-admin',
+          email: 'deadadmin@test.local',
+          password: 'hash',
+          role: 'ADMIN',
+          status: 'ACTIVE'
+        });
+        await serverCtx.mocks.userRepo.save(admin);
+        const adminToken = serverCtx.createAuthToken(admin);
+
+        const verifyRes = await serverCtx.post('/api/auth/verify', { password: '' });
+        assert.strictEqual(verifyRes.status, 401);
+
+        const dead1 = await serverCtx.post('/api/accounts/random-test-rms', { id: 'a1' }, { Authorization: `Bearer ${adminToken}` });
+        assert.strictEqual(dead1.status, 404);
+
+        const dead2 = await serverCtx.post('/api/accounts/restore-original-rms', { id: 'a1' }, { Authorization: `Bearer ${adminToken}` });
+        assert.strictEqual(dead2.status, 404);
+      } finally {
+        await serverCtx.stop();
+      }
     });
   });
 

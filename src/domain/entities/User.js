@@ -16,6 +16,7 @@ class User {
     role = 'USER',
     status = 'ACTIVE',
     balance = 0,
+    tokenVersion = 1,
     lastLoginAt = null,
     createdAt = null,
     updatedAt = null
@@ -32,6 +33,8 @@ class User {
     this.status = ['ACTIVE', 'INACTIVE', 'BANNED'].includes(sUpper) ? sUpper : 'ACTIVE';
 
     this.balance = Math.max(0, parseInt(balance || 0, 10));
+    const parsedTv = parseInt(tokenVersion ?? 1, 10);
+    this.tokenVersion = Number.isInteger(parsedTv) && parsedTv >= 1 ? parsedTv : 1;
     this.lastLoginAt = lastLoginAt || null;
     this.createdAt = createdAt || null;
     this.updatedAt = updatedAt || null;
@@ -96,6 +99,7 @@ class User {
       role: this.role, // UPPERCASE for SQL
       status: this.status, // UPPERCASE for SQL
       balance: this.balance,
+      tokenVersion: this.tokenVersion,
       lastLoginAt: this.lastLoginAt
     };
   }

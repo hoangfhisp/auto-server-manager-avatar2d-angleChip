@@ -166,12 +166,15 @@ class CrossProcessBus extends EventEmitter {
    */
   publishLog(logEntry) {
     this.ensureDir();
+    const ownerUserId = logEntry.userId || logEntry.targetUserId || logEntry.ownerId || null;
     const formatted = {
       timestamp: logEntry.timestamp || formatLogTimestamp(),
       type: logEntry.type || 'stdout',
       accountId: logEntry.accountId || null,
       username: logEntry.username || null,
-      text: (logEntry.text || '').trimEnd()
+      text: (logEntry.text || '').trimEnd(),
+      ...(ownerUserId ? { userId: String(ownerUserId) } : {}),
+      ...(logEntry.adminOnly ? { adminOnly: true } : {})
     };
 
     // 1. Global system log cache (capped at maxMemoryLogs = 500)

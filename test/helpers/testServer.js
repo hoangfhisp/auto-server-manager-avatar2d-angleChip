@@ -120,6 +120,7 @@ async function createTestServer(customMocks = {}) {
     get: (p, h) => request('GET', p, null, h),
     post: (p, b, h) => request('POST', p, b, h),
     put: (p, b, h) => request('PUT', p, b, h),
+    patch: (p, b, h) => request('PATCH', p, b, h),
     delete: (p, h) => request('DELETE', p, null, h),
     createAuthToken,
     mocks: {

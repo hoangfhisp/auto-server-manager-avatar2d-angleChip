@@ -60,3 +60,11 @@
 * **Slot Rental Card**: Dynamic pricing selector (UPXU / FISH / FULL) with duration discounts (1, 3, 6, 12 months) and voucher validation.
 * **VietQR & payOS Modal**: Instant NAPAS transfer QR code generation with dynamic amount verification and live balance crediting via Server-Sent Events (SSE).
 * **Slot Cancellation Dialogue**: Displays exact remaining duration, effective monthly price, cancellation fee breakdown, and net wallet refund before confirmation.
+
+
+---
+
+## Admin Dashboard & Mobile Navigation (Updated)
+- **Web Navbar**: Admin Dashboard button placed between theme toggle and settings button.
+- **Mobile Bottom Nav (`<= 768px`)**: 3-tab icon-only dock (`Bot Management` | `Admin Dashboard` | `Account`, with Settings inside Account).
+- **Responsive Tables**: All 5 Admin tables, `.tx-table`, and `.voucher-table` render mobile card layouts below `768px` with zero inline `style={{ }}`.
