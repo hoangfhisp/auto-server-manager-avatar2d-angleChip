@@ -11,8 +11,9 @@ const { useState: useProxyModalState, useEffect: useProxyModalEffect, useCallbac
  */
 function ProxyCategorySelect({ value, onChange }) {
   const [isOpen, setIsOpen] = useProxyModalState(false);
-  const [dropUp, setDropUp] = useProxyModalState(false);
   const wrapperRef = useProxyModalRef(null);
+  const menuRef = useProxyModalRef(null);
+  const rafRef = useProxyModalRef(0);
 
   const categories = [
     {
@@ -52,41 +53,108 @@ function ProxyCategorySelect({ value, onChange }) {
     if (found) { currentItem = found; break; }
   }
 
-  const handleToggle = () => {
-    if (!isOpen && wrapperRef.current) {
-      const rect = wrapperRef.current.getBoundingClientRect();
-      const modalBody = wrapperRef.current.closest('.modal-body') || wrapperRef.current.closest('.modal-card');
-      
-      let spaceBelow = window.innerHeight - rect.bottom;
-      let spaceAbove = rect.top;
-      
-      if (modalBody) {
-        const bodyRect = modalBody.getBoundingClientRect();
-        spaceBelow = bodyRect.bottom - rect.bottom;
-        spaceAbove = rect.top - bodyRect.top;
-      }
-      
-      // Nếu phía dưới không đủ chiều cao hiển thị menu (< 240px) và phía trên thoáng hơn thì đổ lên
-      setDropUp(spaceBelow < 240 && spaceAbove > spaceBelow);
+  const updateMenuPosition = useProxyModalCallback(() => {
+    if (!wrapperRef.current || !menuRef.current) return;
+    const rect = wrapperRef.current.getBoundingClientRect();
+    const viewportH = window.innerHeight || document.documentElement.clientHeight;
+    const viewportW = window.innerWidth || document.documentElement.clientWidth;
+    const spaceBelow = viewportH - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const shouldDropUp = spaceBelow < 240 && spaceAbove > spaceBelow;
+
+    const menuEl = menuRef.current;
+    menuEl.classList.toggle('drop-up', shouldDropUp);
+    menuEl.classList.toggle('drop-down', !shouldDropUp);
+
+    const minW = Math.max(rect.width, 240);
+    const maxLeft = Math.max(8, viewportW - minW - 8);
+    const leftPos = Math.min(Math.max(8, rect.left), maxLeft);
+    const availHeight = Math.max(140, Math.min(280, shouldDropUp ? spaceAbove : spaceBelow));
+
+    menuEl.style.left = `${leftPos}px`;
+    menuEl.style.width = `${Math.min(minW, viewportW - 16)}px`;
+    menuEl.style.maxHeight = `${availHeight}px`;
+
+    if (shouldDropUp) {
+      menuEl.style.top = 'auto';
+      menuEl.style.bottom = `${Math.max(8, viewportH - rect.top + 4)}px`;
+    } else {
+      menuEl.style.bottom = 'auto';
+      menuEl.style.top = `${Math.min(viewportH - 40, rect.bottom + 4)}px`;
     }
-    setIsOpen(!isOpen);
+  }, []);
+
+  const handleToggle = () => {
+    setIsOpen((prev) => !prev);
   };
 
   useProxyModalEffect(() => {
+    if (!isOpen) return undefined;
+    updateMenuPosition();
+
     function handleClickOutside(event) {
-      if (wrapperRef.current && !wrapperRef.current.contains(event.target)) {
+      if (
+        wrapperRef.current && !wrapperRef.current.contains(event.target) &&
+        (!menuRef.current || !menuRef.current.contains(event.target))
+      ) {
         setIsOpen(false);
       }
     }
-    if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-      document.addEventListener('touchstart', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('touchstart', handleClickOutside);
+    const scheduleReposition = (event) => {
+      if (event && event.type === 'scroll' && event.target && menuRef.current) {
+        if (event.target === menuRef.current || menuRef.current.contains(event.target)) {
+          return;
+        }
+      }
+      if (rafRef.current) return;
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = 0;
+        updateMenuPosition();
+      });
     };
-  }, [isOpen]);
+    document.addEventListener('pointerdown', handleClickOutside);
+    window.addEventListener('resize', scheduleReposition);
+    window.addEventListener('scroll', scheduleReposition, true);
+    return () => {
+      document.removeEventListener('pointerdown', handleClickOutside);
+      window.removeEventListener('resize', scheduleReposition);
+      window.removeEventListener('scroll', scheduleReposition, true);
+      if (rafRef.current) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
+    };
+  }, [isOpen, updateMenuPosition]);
+
+  const menuNode = isOpen ? (
+    <div ref={menuRef} className="custom-select-menu is-portal drop-down">
+      {categories.map((grp, gIdx) => (
+        <React.Fragment key={gIdx}>
+          <div className="custom-select-group-header">
+            <span>{grp.group}</span>
+          </div>
+          {grp.items.map(it => (
+            <div
+              key={it.value}
+              className={`custom-select-item is-child ${it.value === value ? 'selected' : ''}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onChange(it.value);
+                setIsOpen(false);
+              }}
+            >
+              <div className="select-item-main">
+                <span className="select-item-title">{it.label}</span>
+              </div>
+              <div className="select-item-sub">
+                {it.desc}
+              </div>
+            </div>
+          ))}
+        </React.Fragment>
+      ))}
+    </div>
+  ) : null;
 
   return (
     <div
@@ -112,35 +180,9 @@ function ProxyCategorySelect({ value, onChange }) {
         </div>
       </div>
 
-      {isOpen && (
-        <div className={`custom-select-menu ${dropUp ? 'drop-up' : 'drop-down'}`}>
-          {categories.map((grp, gIdx) => (
-            <React.Fragment key={gIdx}>
-              <div className="custom-select-group-header">
-                <span>{grp.group}</span>
-              </div>
-              {grp.items.map(it => (
-                <div
-                  key={it.value}
-                  className={`custom-select-item is-child ${it.value === value ? 'selected' : ''}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onChange(it.value);
-                    setIsOpen(false);
-                  }}
-                >
-                  <div className="select-item-main">
-                    <span className="select-item-title">{it.label}</span>
-                  </div>
-                  <div className="select-item-sub">
-                    {it.desc}
-                  </div>
-                </div>
-              ))}
-            </React.Fragment>
-          ))}
-        </div>
-      )}
+      {menuNode && (typeof ReactDOM !== 'undefined' && ReactDOM.createPortal && document.body
+        ? ReactDOM.createPortal(menuNode, document.body)
+        : menuNode)}
     </div>
   );
 }
@@ -334,14 +376,14 @@ function ProxySystemConfigModal({
 
             <div className="form-group">
               <label>Giao Thức Mạng Mặc Định:</label>
-              <select
-                className="form-control"
+              <window.CustomSelect
                 value={defaultType}
-                onChange={(e) => setDefaultType(e.target.value)}
-              >
-                <option value="SOCKS5">SOCKS5 (Tối ưu cho Game Bot)</option>
-                <option value="HTTP">HTTP / HTTPS</option>
-              </select>
+                onChange={(val) => setDefaultType(val)}
+                options={[
+                  { value: 'SOCKS5', label: 'SOCKS5 (Tối ưu cho Game Bot)' },
+                  { value: 'HTTP', label: 'HTTP / HTTPS' }
+                ]}
+              />
             </div>
           </div>
 
@@ -560,17 +602,18 @@ function ProxyFormModal({
         <div className="form-row">
           <div className="form-group">
             <label>Giao thức (Type):</label>
-            <select
-              className={`form-control ${fieldErrors.type ? 'input-error' : ''}`}
+            <window.CustomSelect
+              className={fieldErrors.type ? 'input-error' : ''}
               value={type}
-              onChange={(e) => {
-                setType(e.target.value);
+              onChange={(val) => {
+                setType(val);
                 clearFieldError('type');
               }}
-            >
-              <option value="socks">SOCKS5 / SOCKS4</option>
-              <option value="http">HTTP / HTTPS</option>
-            </select>
+              options={[
+                { value: 'socks', label: 'SOCKS5 / SOCKS4' },
+                { value: 'http', label: 'HTTP / HTTPS' }
+              ]}
+            />
             {fieldErrors.type && (
               <div className="field-error-msg">
                 <window.Icon name="alert-circle" size={13} color="var(--apple-red)" />

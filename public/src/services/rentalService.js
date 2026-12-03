@@ -23,8 +23,17 @@
     },
 
     // Admin APIs
-    getAdminAllocations() {
-      return http().get('/api/admin/rental-allocations');
+    getAdminAllocations(scope) {
+      const options = scope ? { params: { scope } } : undefined;
+      return http().get('/api/admin/rental-allocations', options);
+    },
+
+    getAdminVouchers() {
+      return http().get('/api/admin/vouchers');
+    },
+
+    getAdminVoucherCount() {
+      return http().get('/api/admin/vouchers/count');
     },
 
     updateAdminAllocations(rules) {

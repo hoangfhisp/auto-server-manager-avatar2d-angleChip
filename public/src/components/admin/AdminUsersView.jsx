@@ -1,11 +1,14 @@
 (() => {
   const { useState, useEffect, useCallback } = React;
   const { formatMoney, formatDateTime, formatNumber } = window.formatters;
+  const badges = window.adminBadges;
 
-  function AdminUsersView({ onOpenExport }) {
-    const table = window.useAdminTableState({ role: 'ALL', status: 'ALL', limit: 20 });
+  function AdminUsersView({ onNavigateToTransactions }) {
+    const table = window.useAdminTableState({ role: 'ALL', status: 'ALL', limit: 20 }, 'users');
     const [detailModalUser, setDetailModalUser] = useState(null);
     const [adjustModalUser, setAdjustModalUser] = useState(null);
+    const [openMenuId, setOpenMenuId] = useState(null);
+    const [actionNotice, setActionNotice] = useState('');
 
     const loadUsers = useCallback(async () => {
       if (!window.adminUserService) return;
@@ -34,13 +37,42 @@
       loadUsers();
     }, [loadUsers]);
 
-    const totalPages = Math.max(1, Math.ceil((table.total || 0) / table.limit));
+    useEffect(() => {
+      if (!openMenuId) return undefined;
+      const close = () => setOpenMenuId(null);
+      document.addEventListener('click', close);
+      return () => document.removeEventListener('click', close);
+    }, [openMenuId]);
 
-    const getStatusBadgeClass = (st) => {
-      const upper = String(st || '').toUpperCase();
-      if (upper === 'ACTIVE') return 'is-active';
-      if (upper === 'BANNED') return 'is-banned';
-      return 'is-inactive';
+    const handleQuickRevoke = (u) => {
+      setOpenMenuId(null);
+      if (!window.adminUserService) return;
+      const executeRevoke = async () => {
+        const res = await window.adminUserService.revokeSessions(u.id, { reason: 'Admin thu hồi phiên nhanh' });
+        if (res && res.success) {
+          setActionNotice(`Đã thu hồi toàn bộ phiên đăng nhập của ${u.email || u.id}.`);
+        } else {
+          table.setError(res?.message || 'Không thể thu hồi phiên.');
+        }
+      };
+
+      const confirmMsg = `Thu hồi toàn bộ phiên đăng nhập (JWT) của tài khoản ${u.email || u.id}?\nNgười dùng sẽ bị đăng xuất ngay lập tức trên tất cả thiết bị.`;
+      if (window.showConfirm) {
+        window.showConfirm(
+          confirmMsg,
+          executeRevoke,
+          'Xác Nhận Thu Hồi Phiên Đăng Nhập',
+          'danger',
+          'Thu Hồi Phiên'
+        );
+      } else {
+        executeRevoke();
+      }
+    };
+
+    const renderStatusBadge = (st) => {
+      const info = badges ? badges.getStatusInfo(st || 'ACTIVE') : { label: st || 'ACTIVE', badgeClass: 'is-active' };
+      return <span className={`admin-badge ${info.badgeClass}`}>{info.label}</span>;
     };
 
     return (
@@ -52,9 +84,9 @@
                 <window.Icon name="users" size={17} />
               </div>
               <div>
-                <h3 className="admin-section-title">Quản Lý Người Dùng 360°</h3>
+                <h3 className="admin-section-title">Quản Lý Người Dùng</h3>
                 <span className="admin-section-sub">
-                  Tổng số: {formatNumber(table.total || 0)} tài khoản • Xem hồ sơ, khóa/mở, thu hồi JWT và điều chỉnh số dư
+                  Tổng: {formatNumber(table.total || 0)} tài khoản • Nhấn "Chi tiết" để xem bot & giao dịch
                 </span>
               </div>
             </div>
@@ -75,8 +107,8 @@
                 onChange: (val) => table.setFilter('role', val),
                 options: [
                   { value: 'ALL', label: 'Tất Cả Vai Trò' },
-                  { value: 'USER', label: 'USER' },
-                  { value: 'ADMIN', label: 'ADMIN' }
+                  { value: 'USER', label: 'Khách hàng (USER)' },
+                  { value: 'ADMIN', label: 'Quản trị (ADMIN)' }
                 ]
               },
               {
@@ -86,17 +118,25 @@
                 onChange: (val) => table.setFilter('status', val),
                 options: [
                   { value: 'ALL', label: 'Tất Cả Trạng Thái' },
-                  { value: 'ACTIVE', label: 'ACTIVE' },
-                  { value: 'INACTIVE', label: 'INACTIVE' },
-                  { value: 'BANNED', label: 'BANNED' }
+                  { value: 'ACTIVE', label: 'Hoạt động' },
+                  { value: 'INACTIVE', label: 'Tạm ngưng' },
+                  { value: 'BANNED', label: 'Bị khóa' }
                 ]
               }
             ]}
             onReset={table.resetFilters}
             onRefresh={table.triggerReload}
-            onExport={() => onOpenExport && onOpenExport('users', { search: table.search })}
             loading={table.loading}
           />
+
+          {actionNotice && (
+            <div className="admin-inline-alert is-success">
+              <span className="admin-inline-alert-body">
+                <window.Icon name="check-circle-2" size={15} />
+                <span>{actionNotice}</span>
+              </span>
+            </div>
+          )}
 
           {table.error && (
             <div className="admin-inline-alert is-error">
@@ -114,8 +154,7 @@
             </div>
           ) : (
             <>
-              {/* Desktop Table (#1) */}
-              <div className="admin-table-wrap">
+              <div className={`admin-table-wrap ${table.loading ? 'is-refreshing' : ''}`}>
                 <table className="admin-table">
                   <thead>
                     <tr>
@@ -124,7 +163,7 @@
                       <th>Trạng Thái</th>
                       <th>Số Dư Ví</th>
                       <th>Đăng Nhập Cuối</th>
-                      <th>Hành Động</th>
+                      <th>Thao Tác</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -133,7 +172,7 @@
                         <td>
                           <span className="admin-cell-primary">{u.email || u.username || u.id}</span>
                           <span className="admin-cell-sub">
-                            ID: {u.id}{u.phone ? ` • SĐT: ${u.phone}` : ''}
+                            {u.phone ? `SĐT: ${u.phone}` : `ID: ${String(u.id).slice(0, 12)}...`}
                           </span>
                         </td>
                         <td>
@@ -141,11 +180,7 @@
                             {u.role || 'USER'}
                           </span>
                         </td>
-                        <td>
-                          <span className={`admin-badge ${getStatusBadgeClass(u.status)}`}>
-                            {u.status || 'ACTIVE'}
-                          </span>
-                        </td>
+                        <td>{renderStatusBadge(u.status)}</td>
                         <td>
                           <strong>{formatMoney(u.balance || 0, true)}</strong>
                         </td>
@@ -166,8 +201,57 @@
                               onClick={() => setAdjustModalUser(u)}
                             >
                               <window.Icon name="wallet" size={12} />
-                              <span>Điều Chỉnh Ví</span>
+                              <span>Ví</span>
                             </button>
+                            <div className="admin-kebab-wrap" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-xs admin-kebab-btn"
+                                onClick={() => setOpenMenuId(openMenuId === u.id ? null : u.id)}
+                                aria-label="Thêm thao tác"
+                                title="Thêm thao tác"
+                              >
+                                <window.Icon name="more-vertical" size={13} />
+                              </button>
+                              {openMenuId === u.id && (
+                                <div className="admin-kebab-menu">
+                                  {onNavigateToTransactions && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="admin-kebab-item"
+                                        onClick={() => {
+                                          setOpenMenuId(null);
+                                          onNavigateToTransactions({ userId: u.id, userEmail: u.email, subTab: 'explorer' });
+                                        }}
+                                      >
+                                        <window.Icon name="credit-card" size={13} />
+                                        <span>Xem Giao Dịch</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="admin-kebab-item"
+                                        onClick={() => {
+                                          setOpenMenuId(null);
+                                          onNavigateToTransactions({ userId: u.id, userEmail: u.email, subTab: 'rentals' });
+                                        }}
+                                      >
+                                        <window.Icon name="bot" size={13} />
+                                        <span>Xem Bot Thuê</span>
+                                      </button>
+                                    </>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="admin-kebab-item is-danger"
+                                    onClick={() => handleQuickRevoke(u)}
+                                  >
+                                    <window.Icon name="key-round" size={13} />
+                                    <span>Thu Hồi Phiên JWT</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </td>
                       </tr>
@@ -176,18 +260,15 @@
                 </table>
               </div>
 
-              {/* Mobile Cards < 768px (#1) */}
               <div className="admin-mobile-list">
                 {table.items.map((u) => (
                   <div key={u.id} className="admin-mobile-card">
                     <div className="admin-mobile-card-header">
                       <div>
                         <div className="admin-cell-primary">{u.email || u.username || u.id}</div>
-                        <span className="admin-cell-sub">ID: {u.id}{u.phone ? ` • ${u.phone}` : ''}</span>
+                        <span className="admin-cell-sub">{u.phone || `ID: ${String(u.id).slice(0, 14)}`}</span>
                       </div>
-                      <span className={`admin-badge ${getStatusBadgeClass(u.status)}`}>
-                        {u.status || 'ACTIVE'}
-                      </span>
+                      {renderStatusBadge(u.status)}
                     </div>
                     <div className="admin-mobile-card-row">
                       <span className="admin-mobile-card-label">Vai trò</span>
@@ -210,7 +291,7 @@
                         onClick={() => setDetailModalUser(u)}
                       >
                         <window.Icon name="eye" size={12} />
-                        <span>Chi Tiết 360°</span>
+                        <span>Chi Tiết</span>
                       </button>
                       <button
                         type="button"
@@ -218,8 +299,57 @@
                         onClick={() => setAdjustModalUser(u)}
                       >
                         <window.Icon name="wallet" size={12} />
-                        <span>Điều Chỉnh Ví</span>
+                        <span>Ví</span>
                       </button>
+                      <div className="admin-kebab-wrap" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-xs admin-kebab-btn"
+                          onClick={() => setOpenMenuId(openMenuId === `m-${u.id}` ? null : `m-${u.id}`)}
+                          aria-label="Thêm thao tác"
+                          title="Thêm thao tác"
+                        >
+                          <window.Icon name="more-vertical" size={13} />
+                        </button>
+                        {openMenuId === `m-${u.id}` && (
+                          <div className="admin-kebab-menu">
+                            {onNavigateToTransactions && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="admin-kebab-item"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    onNavigateToTransactions({ userId: u.id, userEmail: u.email, subTab: 'explorer' });
+                                  }}
+                                >
+                                  <window.Icon name="credit-card" size={13} />
+                                  <span>Xem Giao Dịch</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="admin-kebab-item"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    onNavigateToTransactions({ userId: u.id, userEmail: u.email, subTab: 'rentals' });
+                                  }}
+                                >
+                                  <window.Icon name="bot" size={13} />
+                                  <span>Xem Bot Thuê</span>
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              className="admin-kebab-item is-danger"
+                              onClick={() => handleQuickRevoke(u)}
+                            >
+                              <window.Icon name="key-round" size={13} />
+                              <span>Thu Hồi Phiên JWT</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -227,50 +357,18 @@
             </>
           )}
 
-          {/* Pagination */}
-          <div className="admin-pagination">
-            <span className="admin-pagination-info">
-              Trang {table.page} / {totalPages} • Tổng {formatNumber(table.total || 0)} mục
-            </span>
-            <div className="admin-pagination-controls">
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                disabled={table.page <= 1}
-                onClick={() => table.setPage(1)}
-                title="Trang đầu"
-              >
-                <window.Icon name="chevrons-left" size={13} />
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                disabled={table.page <= 1}
-                onClick={() => table.setPage((p) => Math.max(1, p - 1))}
-                title="Trang trước"
-              >
-                <window.Icon name="chevron-left" size={13} />
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                disabled={table.page >= totalPages}
-                onClick={() => table.setPage((p) => Math.min(totalPages, p + 1))}
-                title="Trang sau"
-              >
-                <window.Icon name="chevron-right" size={13} />
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                disabled={table.page >= totalPages}
-                onClick={() => table.setPage(totalPages)}
-                title="Trang cuối"
-              >
-                <window.Icon name="chevrons-right" size={13} />
-              </button>
-            </div>
-          </div>
+          {window.AdminPagination && (
+            <window.AdminPagination
+              page={table.page}
+              limit={table.limit}
+              total={table.total || 0}
+              onPageChange={(nextPage) => table.setPage(nextPage)}
+              onLimitChange={(nextLimit) => {
+                table.setLimit(nextLimit);
+                table.setPage(1);
+              }}
+            />
+          )}
         </div>
 
         {detailModalUser && window.AdminUserDetailModal && (
@@ -282,6 +380,10 @@
             onOpenAdjustBalance={(u) => {
               setDetailModalUser(null);
               setAdjustModalUser(u);
+            }}
+            onNavigateToTransactions={(payload) => {
+              setDetailModalUser(null);
+              if (onNavigateToTransactions) onNavigateToTransactions(payload);
             }}
           />
         )}

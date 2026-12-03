@@ -15,14 +15,20 @@ window.ModalBase = function ModalBase({
   className = '',
   zIndex = 9999
 }) {
+  const mouseDownOnOverlayRef = React.useRef(false);
+
   const modalContent = (
     <div
       className="modal-overlay"
       style={{ zIndex }}
+      onMouseDown={(e) => {
+        mouseDownOnOverlayRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget && onClose) {
+        if (e.target === e.currentTarget && mouseDownOnOverlayRef.current && onClose) {
           onClose();
         }
+        mouseDownOnOverlayRef.current = false;
       }}
     >
       <div

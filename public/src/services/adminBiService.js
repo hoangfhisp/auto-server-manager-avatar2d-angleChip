@@ -17,6 +17,10 @@
   }
 
   const adminBiService = {
+    getDashboard(params = {}) {
+      return http().get('/api/admin/bi/dashboard', { params: cleanParams(params) });
+    },
+
     getOverview(params = {}) {
       return http().get('/api/admin/bi/overview', { params: cleanParams(params) });
     },

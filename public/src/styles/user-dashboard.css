@@ -2442,10 +2442,7 @@ button .tx-spinner-circular {
   }
 
   .user-portal-navbar .user-theme-toggle-btn {
-    display: inline-flex !important;
-    width: 32px !important;
-    height: 32px !important;
-    min-width: 32px !important;
+    display: none !important;
   }
 
   .user-portal-navbar .brand.user-brand {
@@ -2536,8 +2533,11 @@ button .tx-spinner-circular {
     flex-direction: column !important;
     align-items: center !important;
     justify-content: center !important;
-    width: 48px !important;
-    height: 44px !important;
+    width: auto !important;
+    min-width: 64px !important;
+    height: 48px !important;
+    padding: 4px 12px !important;
+    gap: 2px !important;
     border-radius: 999px !important;
     background: transparent !important;
     border: none !important;
@@ -2545,6 +2545,27 @@ button .tx-spinner-circular {
     cursor: pointer !important;
     transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
     -webkit-tap-highlight-color: transparent !important;
+  }
+
+  .mobile-nav-label {
+    font-size: 10px !important;
+    font-weight: 600 !important;
+    line-height: 1.1 !important;
+    white-space: nowrap !important;
+  }
+
+  .mobile-nav-avatar {
+    width: 22px !important;
+    height: 22px !important;
+    border-radius: 999px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 11px !important;
+    font-weight: 700 !important;
+    background: rgba(10, 132, 255, 0.22) !important;
+    color: var(--apple-blue) !important;
+    border: 1px solid rgba(10, 132, 255, 0.45) !important;
   }
 
   .mobile-nav-item:active {
@@ -3052,4 +3073,4 @@ button .tx-spinner-circular {
   background: rgba(0, 122, 255, 0.22) !important;
   border-color: var(--apple-blue) !important;
   transform: translateY(-1px);
-}
+}

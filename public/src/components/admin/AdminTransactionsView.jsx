@@ -10,25 +10,61 @@
     { key: 'upThue', label: 'Cài đặt Úp thuê', icon: 'coins' }
   ];
 
-  function AdminTransactionsView({ onOpenExport }) {
-    const [subTab, setSubTab] = useState('explorer'); // 'explorer' | 'config' | 'vouchers'
+  function AdminTransactionsView({
+    initialSubTab = 'explorer',
+    onSubTabChange,
+    initialUserFilter = null,
+    onClearInitialUserFilter
+  }) {
+    const badges = window.adminBadges;
+    const [subTab, setSubTabState] = useState(initialSubTab || 'explorer'); // 'explorer' | 'rentals' | 'config' | 'vouchers'
+    const setSubTab = useCallback((next) => {
+      setSubTabState(next);
+      if (onSubTabChange) onSubTabChange(next);
+    }, [onSubTabChange]);
+
+    useEffect(() => {
+      if (initialSubTab && initialSubTab !== subTab) {
+        setSubTabState(initialSubTab);
+      }
+    }, [initialSubTab]);
 
     // --- Sub-tab 1a: Transactions Explorer (#2) ---
-    const txTable = window.useAdminTableState({ type: 'ALL', status: 'ALL', from: '', to: '', limit: 15 });
+    const txTable = window.useAdminTableState({ type: 'ALL', status: 'ALL', from: '', to: '', limit: 15 }, 'transactions');
     const [reconcilingCode, setReconcilingCode] = useState(null);
     const [txNotice, setTxNotice] = useState(null);
     const [adjustTargetUser, setAdjustTargetUser] = useState(null);
 
     // --- Sub-tab 1b: Rentals Explorer (#3) ---
-    const rentalTable = window.useAdminTableState({ status: 'ALL', limit: 15 });
+    const rentalTable = window.useAdminTableState({ status: 'ALL', limit: 15 }, 'rentals');
     const [rentalActionModal, setRentalActionModal] = useState(null); // { rental, mode }
 
+    useEffect(() => {
+      if (initialUserFilter && (initialUserFilter.userEmail || initialUserFilter.userId)) {
+        const kw = initialUserFilter.userEmail || initialUserFilter.userId;
+        txTable.setSearch(kw);
+        txTable.setPage(1);
+        rentalTable.setSearch(kw);
+        rentalTable.setPage(1);
+        if (onClearInitialUserFilter) onClearInitialUserFilter();
+      }
+    }, [initialUserFilter]);
+
     // --- Sub-tab 2 & 3: Rental Allocation Rules, PayOS Status & Vouchers ---
-    const [allocationRules, setAllocationRules] = useState(null);
-    const [availableFiles, setAvailableFiles] = useState([]);
-    const [vouchers, setVouchers] = useState([]);
-    const [payosEnv, setPayosEnv] = useState(null);
+    const cachedTxCfg = (window.__adminTabCache && window.__adminTabCache.get('tx-config')) || null;
+    const cachedVouchers = (window.__adminTabCache && window.__adminTabCache.get('tx-vouchers')) || null;
+    const cachedVoucherCount = window.__adminTabCache ? window.__adminTabCache.get('tx-voucher-count') : undefined;
+    const [allocationRules, setAllocationRules] = useState(() => cachedTxCfg?.rules || null);
+    const [availableFiles, setAvailableFiles] = useState(() => cachedTxCfg?.availableFiles || []);
+    const [vouchers, setVouchers] = useState(() => (Array.isArray(cachedVouchers?.items) ? cachedVouchers.items : []));
+    const [voucherCount, setVoucherCount] = useState(() => {
+      if (typeof cachedVoucherCount === 'number') return cachedVoucherCount;
+      if (Array.isArray(cachedVouchers?.items)) return cachedVouchers.items.length;
+      return null;
+    });
+    const [payosEnv, setPayosEnv] = useState(() => cachedTxCfg?.payosEnv || null);
     const [configLoading, setConfigLoading] = useState(false);
+    const [vouchersLoading, setVouchersLoading] = useState(false);
     const [configSaving, setConfigSaving] = useState(false);
     const [configFeedback, setConfigFeedback] = useState(null);
 
@@ -46,6 +82,7 @@
     const [newVoucherMaxUsesPerUser, setNewVoucherMaxUsesPerUser] = useState(1);
     const [newVoucherMaxUses, setNewVoucherMaxUses] = useState(100);
     const [editingVoucherCode, setEditingVoucherCode] = useState(null);
+    const [voucherModalOpen, setVoucherModalOpen] = useState(false);
     const [voucherFeedback, setVoucherFeedback] = useState(null);
 
     const loadTransactions = useCallback(async () => {
@@ -113,12 +150,21 @@
     const loadAllocationConfig = useCallback(async () => {
       if (!window.rentalService) return;
       setConfigLoading(true);
-      const res = await window.rentalService.getAdminAllocations();
+      const res = await window.rentalService.getAdminAllocations('config');
       if (res && res.success && res.data) {
-        setAllocationRules(res.data.rules || null);
-        setAvailableFiles(res.data.availableFiles || []);
-        setVouchers(res.data.vouchers || []);
-        setPayosEnv(res.data.payosEnv || null);
+        const nextRules = res.data.rules || null;
+        const nextFiles = res.data.availableFiles || [];
+        const nextPayos = res.data.payosEnv || null;
+        setAllocationRules(nextRules);
+        setAvailableFiles(nextFiles);
+        setPayosEnv(nextPayos);
+        if (window.__adminTabCache) {
+          window.__adminTabCache.set('tx-config', {
+            rules: nextRules,
+            availableFiles: nextFiles,
+            payosEnv: nextPayos
+          });
+        }
       } else {
         setConfigFeedback({
           type: 'error',
@@ -128,34 +174,88 @@
       setConfigLoading(false);
     }, []);
 
-    useEffect(() => {
-      if (subTab === 'explorer') {
-        loadTransactions();
-        loadRentals();
-      }
-    }, [subTab, loadTransactions, loadRentals]);
-
-    useEffect(() => {
-      loadAllocationConfig();
-    }, [loadAllocationConfig]);
-
-    const handleReconcilePayos = async (orderCode) => {
-      if (!orderCode || !window.adminLedgerService) return;
-      setReconcilingCode(orderCode);
-      setTxNotice(null);
-      const res = await window.adminLedgerService.reconcilePayos(orderCode);
-      setReconcilingCode(null);
-      if (res && res.success) {
-        setTxNotice({
-          type: 'success',
-          text: res.message || `Đối soát đơn #${orderCode} thành công!`
-        });
-        txTable.triggerReload();
+    const loadVouchers = useCallback(async () => {
+      if (!window.rentalService) return;
+      setVouchersLoading(true);
+      const res = window.rentalService.getAdminVouchers
+        ? await window.rentalService.getAdminVouchers()
+        : await window.rentalService.getAdminAllocations();
+      if (res && res.success && res.data) {
+        const nextVouchers = res.data.vouchers || [];
+        setVouchers(nextVouchers);
+        setVoucherCount(nextVouchers.length);
+        if (window.__adminTabCache) {
+          window.__adminTabCache.set('tx-vouchers', { items: nextVouchers, loaded: true });
+          window.__adminTabCache.set('tx-voucher-count', nextVouchers.length);
+        }
       } else {
-        setTxNotice({
+        setVoucherFeedback({
           type: 'error',
-          text: res?.message || `Đối soát đơn #${orderCode} thất bại.`
+          text: res?.message || 'Không thể tải danh sách voucher.'
         });
+      }
+      setVouchersLoading(false);
+    }, []);
+
+    // Fetch lightweight voucher count once on mount if not already cached
+    useEffect(() => {
+      if (voucherCount !== null || subTab === 'vouchers') return;
+      if (!window.rentalService?.getAdminVoucherCount) return;
+      let cancelled = false;
+      window.rentalService.getAdminVoucherCount().then((res) => {
+        if (cancelled) return;
+        if (res && res.success && res.data && typeof res.data.count === 'number') {
+          setVoucherCount(res.data.count);
+          if (window.__adminTabCache) {
+            window.__adminTabCache.set('tx-voucher-count', res.data.count);
+          }
+        }
+      }).catch(() => {});
+      return () => { cancelled = true; };
+    }, []);
+
+    useEffect(() => {
+      if (subTab === 'explorer') loadTransactions();
+    }, [subTab, loadTransactions]);
+
+    useEffect(() => {
+      if (subTab === 'rentals') loadRentals();
+    }, [subTab, loadRentals]);
+
+    useEffect(() => {
+      if (subTab === 'config') loadAllocationConfig();
+    }, [subTab, loadAllocationConfig]);
+
+    useEffect(() => {
+      if (subTab === 'vouchers') loadVouchers();
+    }, [subTab, loadVouchers]);
+
+    const handleReconcilePayos = (orderCode) => {
+      if (!orderCode || !window.adminLedgerService) return;
+      const executeReconcile = async () => {
+        setReconcilingCode(orderCode);
+        setTxNotice(null);
+        const res = await window.adminLedgerService.reconcilePayos(orderCode);
+        setReconcilingCode(null);
+        if (res && res.success) {
+          setTxNotice({
+            type: 'success',
+            text: res.message || `Đối soát đơn #${orderCode} thành công!`
+          });
+          txTable.triggerReload();
+        } else {
+          setTxNotice({
+            type: 'error',
+            text: res?.message || `Đối soát đơn #${orderCode} thất bại.`
+          });
+        }
+      };
+
+      const msg = `Bạn có chắc muốn đối soát đơn PayOS #${orderCode}?\nHệ thống sẽ truy vấn cổng PayOS và tự động cộng tiền vào ví (nếu đã thanh toán) hoặc hủy đơn (nếu đã hết hạn).`;
+      if (window.showConfirm) {
+        window.showConfirm(msg, executeReconcile, 'Xác Nhận Đối Soát PayOS', 'warning', 'Đối Soát Ngay');
+      } else {
+        executeReconcile();
       }
     };
 
@@ -183,23 +283,38 @@
       });
     };
 
-    const handleSaveRentalRules = async () => {
+    const handleSaveRentalRules = () => {
       if (!window.rentalService || !allocationRules) return;
-      setConfigSaving(true);
-      setConfigFeedback(null);
-      const res = await window.rentalService.updateAdminAllocations(allocationRules);
-      setConfigSaving(false);
-      if (res && res.success) {
-        setConfigFeedback({
-          type: 'success',
-          text: 'Đã lưu cấu hình phân bổ, bảng giá thuê bot và chính sách nạp tiền!'
-        });
-        if (res.data?.rules) setAllocationRules(res.data.rules);
+      const executeSave = async () => {
+        setConfigSaving(true);
+        setConfigFeedback(null);
+        const res = await window.rentalService.updateAdminAllocations(allocationRules);
+        setConfigSaving(false);
+        if (res && res.success) {
+          setConfigFeedback({
+            type: 'success',
+            text: 'Đã lưu cấu hình phân bổ, bảng giá thuê bot và chính sách nạp tiền!'
+          });
+          if (res.data?.rules) {
+            setAllocationRules(res.data.rules);
+            if (window.__adminTabCache) {
+              const prev = window.__adminTabCache.get('tx-config') || {};
+              window.__adminTabCache.set('tx-config', { ...prev, rules: res.data.rules });
+            }
+          }
+        } else {
+          setConfigFeedback({
+            type: 'error',
+            text: res?.message || 'Không thể lưu cấu hình phân bổ!'
+          });
+        }
+      };
+
+      const msg = `Bạn có chắc muốn lưu và áp dụng ngay cấu hình bảng giá thuê bot, chiết khấu kỳ hạn, phí hủy (${allocationRules.cancellationFeePercent ?? 0}%) và chính sách nạp tiền cho toàn hệ thống?`;
+      if (window.showConfirm) {
+        window.showConfirm(msg, executeSave, 'Xác Nhận Lưu Cấu Hình Hệ Thống', 'warning', 'Lưu Cấu Hình');
       } else {
-        setConfigFeedback({
-          type: 'error',
-          text: res?.message || 'Không thể lưu cấu hình phân bổ!'
-        });
+        executeSave();
       }
     };
 
@@ -277,6 +392,7 @@
       setNewVoucherMaxDiscount(v.maxDiscountAmount || 0);
       setNewVoucherMaxUsesPerUser(v.maxUsesPerUser || 1);
       setNewVoucherMaxUses(v.maxUses || 100);
+      setVoucherModalOpen(true);
     };
 
     const handleCancelEditVoucher = () => {
@@ -307,8 +423,15 @@
       if (editingVoucherCode) {
         const res = await window.rentalService.updateVoucher(editingVoucherCode, payload);
         if (res && res.success && res.data) {
-          setVouchers((prev) => prev.map((v) => (v.code === editingVoucherCode ? res.data : v)));
+          setVouchers((prev) => {
+            const next = prev.map((v) => (v.code === editingVoucherCode ? res.data : v));
+            if (window.__adminTabCache) {
+              window.__adminTabCache.set('tx-vouchers', { items: next, loaded: true });
+            }
+            return next;
+          });
           handleCancelEditVoucher();
+          setVoucherModalOpen(false);
           setVoucherFeedback({ type: 'success', text: `Đã cập nhật voucher ${payload.code}.` });
         } else {
           setVoucherFeedback({ type: 'error', text: res?.message || 'Không thể cập nhật voucher.' });
@@ -316,8 +439,17 @@
       } else {
         const res = await window.rentalService.createVoucher(payload);
         if (res && res.success && res.data) {
-          setVouchers((prev) => [res.data, ...prev]);
+          setVouchers((prev) => {
+            const next = [res.data, ...prev];
+            setVoucherCount(next.length);
+            if (window.__adminTabCache) {
+              window.__adminTabCache.set('tx-vouchers', { items: next, loaded: true });
+              window.__adminTabCache.set('tx-voucher-count', next.length);
+            }
+            return next;
+          });
           handleCancelEditVoucher();
+          setVoucherModalOpen(false);
           setVoucherFeedback({ type: 'success', text: `Đã tạo voucher ${payload.code}.` });
         } else {
           setVoucherFeedback({ type: 'error', text: res?.message || 'Không thể tạo voucher.' });
@@ -331,7 +463,15 @@
         setVoucherFeedback(null);
         const res = await window.rentalService.deleteVoucher(code);
         if (res && res.success) {
-          setVouchers((prev) => prev.filter((v) => v.code !== code));
+          setVouchers((prev) => {
+            const next = prev.filter((v) => v.code !== code);
+            setVoucherCount(next.length);
+            if (window.__adminTabCache) {
+              window.__adminTabCache.set('tx-vouchers', { items: next, loaded: true });
+              window.__adminTabCache.set('tx-voucher-count', next.length);
+            }
+            return next;
+          });
           setVoucherFeedback({ type: 'success', text: res.message || `Đã xóa/lưu trữ voucher ${code}.` });
         } else {
           setVoucherFeedback({ type: 'error', text: res?.message || 'Không thể xóa voucher.' });
@@ -378,36 +518,46 @@
             </div>
           </div>
 
-          {/* 3 Compact Sub-tabs */}
-          <div className="admin-subtabs" role="tablist">
-            <button
-              type="button"
-              className={`admin-subtab-btn ${subTab === 'explorer' ? 'active' : ''}`}
-              onClick={() => setSubTab('explorer')}
-            >
-              <window.Icon name="list" size={14} />
-              <span>Giao Dịch & Slot Thuê</span>
-            </button>
-            <button
-              type="button"
-              className={`admin-subtab-btn ${subTab === 'config' ? 'active' : ''}`}
-              onClick={() => setSubTab('config')}
-            >
-              <window.Icon name="sliders" size={14} />
-              <span>Cấu Hình Thuê Bot & PayOS</span>
-            </button>
-            <button
-              type="button"
-              className={`admin-subtab-btn ${subTab === 'vouchers' ? 'active' : ''}`}
-              onClick={() => setSubTab('vouchers')}
-            >
-              <window.Icon name="gift" size={14} />
-              <span>Quản Lý Voucher ({formatNumber(vouchers.length)})</span>
-            </button>
-          </div>
+          {/* Split Layout: Left Nav (Desktop) / Horizontal Pills (Mobile) */}
+          <div className="admin-split-panel">
+            <aside className="admin-left-nav" role="tablist" aria-label="Phân mục Giao Dịch & Thuê Bot">
+              <button
+                type="button"
+                className={`admin-left-nav-btn ${subTab === 'explorer' ? 'active' : ''}`}
+                onClick={() => setSubTab('explorer')}
+              >
+                <window.Icon name="dollar-sign" size={14} />
+                <span>Sổ Cái Giao Dịch</span>
+              </button>
+              <button
+                type="button"
+                className={`admin-left-nav-btn ${subTab === 'rentals' ? 'active' : ''}`}
+                onClick={() => setSubTab('rentals')}
+              >
+                <window.Icon name="layers" size={14} />
+                <span>Slot Thuê Bot</span>
+              </button>
+              <button
+                type="button"
+                className={`admin-left-nav-btn ${subTab === 'config' ? 'active' : ''}`}
+                onClick={() => setSubTab('config')}
+              >
+                <window.Icon name="sliders" size={14} />
+                <span>Cấu Hình Thuê Bot</span>
+              </button>
+              <button
+                type="button"
+                className={`admin-left-nav-btn ${subTab === 'vouchers' ? 'active' : ''}`}
+                onClick={() => setSubTab('vouchers')}
+              >
+                <window.Icon name="gift" size={14} />
+                <span>Voucher ({voucherCount === null ? '...' : formatNumber(voucherCount)})</span>
+              </button>
+            </aside>
 
-          {/* SUB-TAB (a): TRANSACTIONS EXPLORER (#2) + RENTALS MANAGEMENT (#3) */}
-          {subTab === 'explorer' && (
+            <div className="admin-split-content">
+              {/* SUB-TAB (a1): TRANSACTIONS EXPLORER */}
+              {subTab === 'explorer' && (
             <div className="admin-modal-stack">
               {txNotice && (
                 <div className={`admin-inline-alert ${txNotice.type === 'success' ? 'is-success' : 'is-error'}`}>
@@ -470,12 +620,6 @@
                 ]}
                 onReset={txTable.resetFilters}
                 onRefresh={txTable.triggerReload}
-                onExport={() => onOpenExport && onOpenExport('transactions', {
-                  from: txTable.filters.from,
-                  to: txTable.filters.to,
-                  type: txTable.filters.type !== 'ALL' ? txTable.filters.type : '',
-                  search: txTable.search
-                })}
                 loading={txTable.loading}
               />
 
@@ -520,10 +664,19 @@
                               )}
                             </td>
                             <td>
-                              <span className={`admin-badge ${getTxTypeClass(tx.type)}`}>{tx.type}</span>
+                              <span className={`admin-badge ${badges ? badges.getTxTypeInfo(tx.type).badgeClass : getTxTypeClass(tx.type)}`}>
+                                {badges ? badges.getTxTypeInfo(tx.type).label : tx.type}
+                              </span>
                             </td>
                             <td>
-                              <strong>{formatMoney(tx.amount || 0, true)}</strong>
+                              {(() => {
+                                const m = badges ? badges.getMoneySignAndClass(tx) : { prefix: '', absAmount: Math.abs(tx.amount || 0), colorClass: '' };
+                                return (
+                                  <strong className={m.colorClass}>
+                                    {m.prefix}{formatMoney(m.absAmount, true)}
+                                  </strong>
+                                );
+                              })()}
                               {(tx.cashAmount > 0 || tx.bonusAmount > 0) && (
                                 <span className="admin-cell-sub">
                                   Thực: {formatMoney(tx.cashAmount || 0)} + Thưởng: {formatMoney(tx.bonusAmount || 0)}
@@ -531,8 +684,8 @@
                               )}
                             </td>
                             <td>
-                              <span className={`admin-badge ${getTxStatusClass(tx.status)}`}>
-                                {tx.status || 'SUCCESS'}
+                              <span className={`admin-badge ${badges ? badges.getStatusInfo(tx.status).badgeClass : getTxStatusClass(tx.status)}`}>
+                                {badges ? badges.getStatusInfo(tx.status).label : (tx.status || 'SUCCESS')}
                               </span>
                             </td>
                             <td>
@@ -624,33 +777,24 @@
                 </>
               )}
 
-              <div className="admin-pagination">
-                <span className="admin-pagination-info">
-                  Trang {txTable.page} / {txTotalPages} • Tổng {formatNumber(txTable.total || 0)} giao dịch
-                </span>
-                <div className="admin-pagination-controls">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-xs"
-                    disabled={txTable.page <= 1}
-                    onClick={() => txTable.setPage((p) => Math.max(1, p - 1))}
-                  >
-                    <window.Icon name="chevron-left" size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-xs"
-                    disabled={txTable.page >= txTotalPages}
-                    onClick={() => txTable.setPage((p) => Math.min(txTotalPages, p + 1))}
-                  >
-                    <window.Icon name="chevron-right" size={13} />
-                  </button>
-                </div>
-              </div>
+              {window.AdminPagination && (
+                <window.AdminPagination
+                  page={txTable.page}
+                  limit={txTable.limit}
+                  total={txTable.total || 0}
+                  onPageChange={(nextPage) => txTable.setPage(nextPage)}
+                  onLimitChange={(nextLimit) => {
+                    txTable.setLimit(nextLimit);
+                    txTable.setPage(1);
+                  }}
+                />
+              )}
+            </div>
+          )}
 
-              <hr className="settings-divider" />
-
-              {/* Rentals Management Section (#3) */}
+          {/* SUB-TAB (a2): RENTALS MANAGEMENT (#3) */}
+          {subTab === 'rentals' && (
+            <div className="admin-modal-stack">
               <div className="admin-section-header">
                 <div className="admin-section-title-group">
                   <window.Icon name="layers" size={16} color="var(--apple-blue)" />
@@ -681,7 +825,6 @@
                 ]}
                 onReset={rentalTable.resetFilters}
                 onRefresh={rentalTable.triggerReload}
-                onExport={() => onOpenExport && onOpenExport('rentals', { search: rentalTable.search })}
                 loading={rentalTable.loading}
               />
 
@@ -715,7 +858,10 @@
                         </tr>
                       </thead>
                       <tbody>
-                        {rentalTable.items.map((r) => (
+                        {rentalTable.items.map((r) => {
+                          const isCancelled = r.rentalStatus === 'CANCELLED' || Boolean(r.deletedAt);
+                          const stInfo = badges ? badges.getStatusInfo(r.rentalStatus || 'ACTIVE') : { label: r.rentalStatus || 'ACTIVE', badgeClass: 'is-active' };
+                          return (
                           <tr key={r.id || r.accountId}>
                             <td>
                               <span className="admin-cell-primary">{r.username || r.id}</span>
@@ -727,48 +873,56 @@
                               <span className="admin-cell-sub">{formatMoney(r.effectivePriceMonth || 0, true)}/tháng</span>
                             </td>
                             <td>
-                              <span className={`admin-badge ${r.rentalStatus === 'ACTIVE' ? 'is-active' : (r.rentalStatus === 'EXPIRED' ? 'is-pending' : 'is-banned')}`}>
-                                {r.rentalStatus || 'ACTIVE'}
+                              <span className={`admin-badge ${stInfo.badgeClass}`}>
+                                {stInfo.label}
                               </span>
                             </td>
                             <td>{r.rentalExpiresAt ? formatDateTime(r.rentalExpiresAt) : '—'}</td>
                             <td>
-                              <div className="admin-row-actions">
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-xs"
-                                  onClick={() => setRentalActionModal({ rental: r, mode: 'extend' })}
-                                >
-                                  <window.Icon name="clock" size={12} />
-                                  <span>Gia Hạn</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-danger btn-xs"
-                                  onClick={() => setRentalActionModal({ rental: r, mode: 'force-cancel' })}
-                                >
-                                  <window.Icon name="x-circle" size={12} />
-                                  <span>Hủy Slot</span>
-                                </button>
-                              </div>
+                              {isCancelled ? (
+                                <span className="admin-cell-sub">Đã kết thúc</span>
+                              ) : (
+                                <div className="admin-row-actions">
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-xs"
+                                    onClick={() => setRentalActionModal({ rental: r, mode: 'extend' })}
+                                  >
+                                    <window.Icon name="clock" size={12} />
+                                    <span>Gia Hạn</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger btn-xs"
+                                    onClick={() => setRentalActionModal({ rental: r, mode: 'force-cancel' })}
+                                  >
+                                    <window.Icon name="x-circle" size={12} />
+                                    <span>Hủy Slot</span>
+                                  </button>
+                                </div>
+                              )}
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
 
                   {/* Mobile Cards < 768px (#3) */}
                   <div className="admin-mobile-list">
-                    {rentalTable.items.map((r) => (
+                    {rentalTable.items.map((r) => {
+                      const isCancelled = r.rentalStatus === 'CANCELLED' || Boolean(r.deletedAt);
+                      const stInfo = badges ? badges.getStatusInfo(r.rentalStatus || 'ACTIVE') : { label: r.rentalStatus || 'ACTIVE', badgeClass: 'is-active' };
+                      return (
                       <div key={r.id || r.accountId} className="admin-mobile-card">
                         <div className="admin-mobile-card-header">
                           <div>
                             <div className="admin-cell-primary">{r.username || r.id}</div>
                             <span className="admin-cell-sub">{r.userEmail || r.ownerEmail || r.userId || '—'}</span>
                           </div>
-                          <span className={`admin-badge ${r.rentalStatus === 'ACTIVE' ? 'is-active' : (r.rentalStatus === 'EXPIRED' ? 'is-pending' : 'is-banned')}`}>
-                            {r.rentalStatus || 'ACTIVE'}
+                          <span className={`admin-badge ${stInfo.badgeClass}`}>
+                            {stInfo.label}
                           </span>
                         </div>
                         <div className="admin-mobile-card-row">
@@ -779,59 +933,67 @@
                           <span className="admin-mobile-card-label">Hết hạn</span>
                           <span>{r.rentalExpiresAt ? formatDateTime(r.rentalExpiresAt) : '—'}</span>
                         </div>
-                        <div className="admin-mobile-card-actions">
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-xs"
-                            onClick={() => setRentalActionModal({ rental: r, mode: 'extend' })}
-                          >
-                            <window.Icon name="clock" size={12} />
-                            <span>Gia Hạn</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-xs"
-                            onClick={() => setRentalActionModal({ rental: r, mode: 'force-cancel' })}
-                          >
-                            <window.Icon name="x-circle" size={12} />
-                            <span>Cưỡng Chế Hủy</span>
-                          </button>
-                        </div>
+                        {!isCancelled && (
+                          <div className="admin-mobile-card-actions">
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-xs"
+                              onClick={() => setRentalActionModal({ rental: r, mode: 'extend' })}
+                            >
+                              <window.Icon name="clock" size={12} />
+                              <span>Gia Hạn</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-xs"
+                              onClick={() => setRentalActionModal({ rental: r, mode: 'force-cancel' })}
+                            >
+                              <window.Icon name="x-circle" size={12} />
+                              <span>Hủy Slot</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </>
               )}
 
-              <div className="admin-pagination">
-                <span className="admin-pagination-info">
-                  Trang {rentalTable.page} / {rentalTotalPages} • Tổng {formatNumber(rentalTable.total || 0)} slot
-                </span>
-                <div className="admin-pagination-controls">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-xs"
-                    disabled={rentalTable.page <= 1}
-                    onClick={() => rentalTable.setPage((p) => Math.max(1, p - 1))}
-                  >
-                    <window.Icon name="chevron-left" size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-xs"
-                    disabled={rentalTable.page >= rentalTotalPages}
-                    onClick={() => rentalTable.setPage((p) => Math.min(rentalTotalPages, p + 1))}
-                  >
-                    <window.Icon name="chevron-right" size={13} />
-                  </button>
-                </div>
-              </div>
+              {window.AdminPagination && (
+                <window.AdminPagination
+                  page={rentalTable.page}
+                  limit={rentalTable.limit}
+                  total={rentalTable.total || 0}
+                  onPageChange={(nextPage) => rentalTable.setPage(nextPage)}
+                  onLimitChange={(nextLimit) => {
+                    rentalTable.setLimit(nextLimit);
+                    rentalTable.setPage(1);
+                  }}
+                />
+              )}
             </div>
           )}
 
           {/* SUB-TAB (b): RELOCATED RENTAL ALLOCATION, PRICING & PAYOS STATUS */}
           {subTab === 'config' && (
             <div className="rental-config-stack">
+              <div className="admin-section-header">
+                <div className="admin-section-title-group">
+                  <window.Icon name="sliders" size={16} color="var(--apple-blue)" />
+                  <h4 className="admin-section-title">Cấu Hình Thuê Bot &amp; Chính Sách Hoàn Tiền</h4>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleSaveRentalRules}
+                  disabled={configSaving || !allocationRules}
+                >
+                  <window.Icon name="save" size={14} />
+                  <span>{configSaving ? 'Đang lưu...' : 'Lưu Cấu Hình'}</span>
+                </button>
+              </div>
+
               {configFeedback && (
                 <div className={`admin-inline-alert ${configFeedback.type === 'success' ? 'is-success' : 'is-error'}`}>
                   <span className="admin-inline-alert-body">
@@ -886,11 +1048,9 @@
                             </div>
                             <div>
                               <label className="rental-plan-field-lbl">File Bot Chỉ Định (Phân Bổ):</label>
-                              <select
-                                className="form-control"
+                              <window.CustomSelect
                                 value={plan.defaultFileId || 'file_1'}
-                                onChange={(e) => {
-                                  const val = e.target.value;
+                                onChange={(val) => {
                                   const chosenFile = availableFiles.find((f) => f.id === val);
                                   setAllocationRules((prev) => ({
                                     ...prev,
@@ -904,11 +1064,11 @@
                                     }
                                   }));
                                 }}
-                              >
-                                {availableFiles.map((f) => (
-                                  <option key={f.id} value={f.id}>{f.name} ({f.modType})</option>
-                                ))}
-                              </select>
+                                options={availableFiles.map((f) => ({
+                                  value: f.id,
+                                  label: `${f.name} (${f.modType})`
+                                }))}
+                              />
                             </div>
 
                             <div className="plan-feature-chips-container">
@@ -1164,102 +1324,16 @@
                     </div>
                   </div>
 
-                  {/* 6. Read-only PayOS Status (NO raw secrets) */}
-                  <div className="farm-section-card">
-                    <div className="payos-env-header">
-                      <span className="sidebar-section-lbl">CỔNG THANH TOÁN TỰ ĐỘNG payOS (CẤU HÌNH QUA FILE .ENV)</span>
-                      <a href="https://payos.vn" target="_blank" rel="noreferrer" className="payos-env-link">
-                        <span>payos.vn</span>
-                        <window.Icon name="external-link" size={12} />
-                      </a>
-                    </div>
-                    <p className="rental-helper-text">
-                      Toàn bộ khóa bảo mật payOS được lưu trữ trong file <code>.env</code> trên máy chủ, không lưu hoặc nhập secret thô trên giao diện web.
-                    </p>
-
-                    <div className="payos-env-box">
-                      <div className="payos-env-row">
-                        <span className="payos-env-status-lbl">Trạng thái cổng payOS:</span>
-                        {payosEnv?.configuredInEnv && payosEnv?.enabled ? (
-                          <span className="payos-env-status-val is-active">
-                            <span className="payos-env-dot"></span>
-                            <span>Đang Kích Hoạt Tự Động (24/7)</span>
-                          </span>
-                        ) : payosEnv?.configuredInEnv && !payosEnv?.enabled ? (
-                          <span className="payos-env-status-val is-paused">
-                            <span className="payos-env-dot"></span>
-                            <span>Đã có biến trong .env nhưng PAYOS_ENABLED=false</span>
-                          </span>
-                        ) : (
-                          <span className="payos-env-status-val is-off">
-                            <span className="payos-env-dot"></span>
-                            <span>Chưa cấu hình trong .env (Dùng VietQR thường)</span>
-                          </span>
-                        )}
-                      </div>
-
-                      {payosEnv?.configuredInEnv && (
-                        <>
-                          <div className="payos-env-row">
-                            <span className="payos-env-status-lbl">Client ID (Masked):</span>
-                            <code className="payos-env-code">{payosEnv.clientIdMasked || 'Chưa thiết lập'}</code>
-                          </div>
-                          <div className="payos-env-row">
-                            <span className="payos-env-status-lbl">Ngân hàng nhận tiền:</span>
-                            <strong>{payosEnv.bankName || 'MBBank'} - {payosEnv.bankAccount || 'Chưa thiết lập'}</strong>
-                          </div>
-                        </>
-                      )}
-
-                      <div className="payos-env-row payos-env-row-divider">
-                        <span className="payos-env-status-lbl">Webhook URL:</span>
-                        <code className="payos-env-webhook">
-                          {window.location.origin}/api/billing/payos-webhook
-                        </code>
-                      </div>
-                    </div>
-
-                    <div className="payos-env-note">
-                      <window.Icon name="info" size={14} color="var(--apple-blue)" />
-                      <span>
-                        Để bật hoặc đổi tài khoản payOS: cập nhật <code>PAYOS_ENABLED=true</code>, <code>PAYOS_CLIENT_ID</code>, <code>PAYOS_API_KEY</code>, <code>PAYOS_CHECKSUM_KEY</code> trong file <code>.env</code> trên server.
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* 7. Proxy Security Policy Info Card */}
-                  <div className="proxy-security-card">
-                    <div className="proxy-security-header">
-                      <div className="proxy-security-title">
-                        <window.Icon name="shield" size={15} color="var(--apple-green)" />
-                        <span>Hệ Thống Phân Bổ Proxy & Bảo Mật Máy Chủ</span>
-                      </div>
-                      <span className="proxy-security-badge">
-                        <window.Icon name="check" size={11} color="var(--apple-green)" />
-                        Dynamic Best-Fit & 100% Fail-Closed
-                      </span>
-                    </div>
-                    <div className="proxy-security-grid">
-                      <div className="proxy-security-item">
-                        <span className="proxy-security-item-lbl">Thuật Toán Phân Bổ:</span>
-                        <span className="proxy-security-item-val">Dynamic Priority Scoring (Lấp đầy thùng 6/6)</span>
-                      </div>
-                      <div className="proxy-security-item">
-                        <span className="proxy-security-item-lbl">Chính Sách Bảo Mật IP:</span>
-                        <span className="proxy-security-item-val">100% SOCKS5 Proxy (Fail-Closed)</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="admin-modal-footer">
+                  <div className="admin-section-header">
+                    <span className="admin-cell-sub">Nhớ bấm Lưu Cấu Hình sau khi thay đổi giá gói, chiết khấu hoặc phí hủy.</span>
                     <button
                       type="button"
-                      className="btn btn-primary"
+                      className="btn btn-primary btn-sm"
                       onClick={handleSaveRentalRules}
-                      disabled={configSaving}
+                      disabled={configSaving || !allocationRules}
                     >
-                      <window.Icon name="check" size={14} />
-                      <span>{configSaving ? 'Đang lưu...' : 'Lưu Cấu Hình Phân Bổ & Thuê Bot'}</span>
+                      <window.Icon name="save" size={14} />
+                      <span>{configSaving ? 'Đang lưu...' : 'Lưu Cấu Hình'}</span>
                     </button>
                   </div>
                 </>
@@ -1270,13 +1344,21 @@
           {/* SUB-TAB (c): VOUCHER CRUD (.voucher-table + < 768px .voucher-mobile-card) */}
           {subTab === 'vouchers' && (
             <div className="farm-section-card voucher-admin-card">
-              <div className="voucher-admin-title">
-                <span className="sidebar-section-lbl">QUẢN LÝ MÃ GIẢM GIÁ (VOUCHER)</span>
-                {editingVoucherCode && (
-                  <span className="voucher-editing-badge">
-                    (Đang sửa mã: <strong>{editingVoucherCode}</strong>)
-                  </span>
-                )}
+              <div className="admin-section-header">
+                <div className="voucher-admin-title">
+                  <span className="sidebar-section-lbl">QUẢN LÝ MÃ GIẢM GIÁ (VOUCHER)</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    handleCancelEditVoucher();
+                    setVoucherModalOpen(true);
+                  }}
+                >
+                  <window.Icon name="plus" size={14} />
+                  <span>Tạo Voucher Mới</span>
+                </button>
               </div>
 
               {voucherFeedback && (
@@ -1288,112 +1370,8 @@
                 </div>
               )}
 
-              {/* Add/Edit Voucher Form */}
-              <div className="voucher-form-grid">
-                <div className="voucher-field-group">
-                  <label className="voucher-field-label">Mã Code:</label>
-                  <input
-                    type="text"
-                    className="form-control"
-                    placeholder="VD: GIAM20K"
-                    value={newVoucherCode}
-                    onChange={(e) => setNewVoucherCode(e.target.value.toUpperCase())}
-                    disabled={Boolean(editingVoucherCode)}
-                  />
-                </div>
-                <div className="voucher-field-group">
-                  <label className="voucher-field-label">Hình Thức Giảm:</label>
-                  <select
-                    className="form-control"
-                    value={newVoucherDiscountType}
-                    onChange={(e) => {
-                      const nextType = e.target.value;
-                      setNewVoucherDiscountType(nextType);
-                      if (nextType === 'PERCENT' && newVoucherValue > 100) {
-                        setNewVoucherValue(15);
-                      } else if (nextType === 'FIXED' && newVoucherValue <= 100) {
-                        setNewVoucherValue(20000);
-                      }
-                    }}
-                  >
-                    <option value="PERCENT">Theo phần trăm (%)</option>
-                    <option value="FIXED">Số tiền thực tế (VNĐ)</option>
-                  </select>
-                </div>
-                <div className="voucher-field-group">
-                  <label className="voucher-field-label">
-                    {newVoucherDiscountType === 'PERCENT' ? 'Mức Giảm (%):' : 'Số Tiền Giảm (đ):'}
-                  </label>
-                  <input
-                    type="number"
-                    className="form-control"
-                    value={newVoucherValue}
-                    onChange={(e) => setNewVoucherValue(e.target.value)}
-                    min="1"
-                    max={newVoucherDiscountType === 'PERCENT' ? '100' : undefined}
-                    placeholder={newVoucherDiscountType === 'PERCENT' ? '15' : '20000'}
-                  />
-                </div>
-                <div className="voucher-field-group">
-                  <label className="voucher-field-label">
-                    {newVoucherDiscountType === 'PERCENT' ? 'Giảm Tối Đa (VNĐ):' : 'Giảm Tối Đa:'}
-                  </label>
-                  <input
-                    type="number"
-                    className="form-control"
-                    value={newVoucherDiscountType === 'PERCENT' ? (newVoucherMaxDiscount || '') : ''}
-                    onChange={(e) => setNewVoucherMaxDiscount(e.target.value)}
-                    min="0"
-                    step="5000"
-                    disabled={newVoucherDiscountType === 'FIXED'}
-                    placeholder={newVoucherDiscountType === 'PERCENT' ? '0 = Không giới hạn' : 'Không áp dụng'}
-                  />
-                </div>
-                <div className="voucher-field-group">
-                  <label className="voucher-field-label">Lượt / Mỗi Tài Khoản:</label>
-                  <input
-                    type="number"
-                    className="form-control"
-                    value={newVoucherMaxUsesPerUser}
-                    onChange={(e) => setNewVoucherMaxUsesPerUser(e.target.value)}
-                    min="1"
-                    placeholder="1"
-                  />
-                </div>
-                <div className="voucher-field-group">
-                  <label className="voucher-field-label">Tổng Lượt Toàn HT:</label>
-                  <input
-                    type="number"
-                    className="form-control"
-                    value={newVoucherMaxUses}
-                    onChange={(e) => setNewVoucherMaxUses(e.target.value)}
-                    min="1"
-                    placeholder="100"
-                  />
-                </div>
-                <div className="voucher-btn-group">
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${editingVoucherCode ? 'btn-warning' : 'btn-primary'} voucher-create-btn`}
-                    onClick={handleSaveVoucher}
-                    disabled={!newVoucherCode.trim()}
-                  >
-                    {editingVoucherCode ? 'Lưu' : '+ Tạo'}
-                  </button>
-                  {editingVoucherCode && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm voucher-create-btn"
-                      onClick={handleCancelEditVoucher}
-                    >
-                      Hủy
-                    </button>
-                  )}
-                </div>
-              </div>
-
               {/* Desktop & Responsive Table */}
-              <div className="voucher-table-wrapper">
+              <div className={`voucher-table-wrapper ${vouchersLoading ? 'is-refreshing' : ''}`}>
                 <table className="voucher-table">
                   <thead>
                     <tr className="voucher-table-head-row">
@@ -1494,6 +1472,8 @@
               </div>
             </div>
           )}
+            </div>
+          </div>
         </div>
 
         {adjustTargetUser && window.AdminAdjustBalanceModal && (
@@ -1511,6 +1491,130 @@
             onClose={() => setRentalActionModal(null)}
             onSaved={rentalTable.triggerReload}
           />
+        )}
+
+        {voucherModalOpen && window.ModalBase && (
+          <window.ModalBase
+            title={editingVoucherCode ? `Chỉnh Sửa Voucher: ${editingVoucherCode}` : 'Tạo Mã Giảm Giá Mới'}
+            subtitle="Thiết lập mã ưu đãi áp dụng khi khách thuê hoặc gia hạn bot"
+            icon="gift"
+            iconColor="var(--apple-orange)"
+            size="md"
+            zIndex={10030}
+            onClose={() => {
+              setVoucherModalOpen(false);
+              handleCancelEditVoucher();
+            }}
+            footer={
+              <div className="admin-modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    setVoucherModalOpen(false);
+                    handleCancelEditVoucher();
+                  }}
+                >
+                  Đóng
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleSaveVoucher}
+                  disabled={!newVoucherCode.trim()}
+                >
+                  <window.Icon name={editingVoucherCode ? 'save' : 'plus'} size={14} />
+                  <span>{editingVoucherCode ? 'Lưu Thay Đổi' : 'Tạo Voucher'}</span>
+                </button>
+              </div>
+            }
+          >
+            <div className="admin-modal-stack">
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Mã Code:</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="VD: GIAM20K"
+                    value={newVoucherCode}
+                    onChange={(e) => setNewVoucherCode(e.target.value.toUpperCase())}
+                    disabled={Boolean(editingVoucherCode)}
+                    autoFocus={!editingVoucherCode}
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Hình Thức Giảm:</label>
+                  <window.CustomSelect
+                    value={newVoucherDiscountType}
+                    onChange={(nextType) => {
+                      setNewVoucherDiscountType(nextType);
+                      if (nextType === 'PERCENT' && newVoucherValue > 100) {
+                        setNewVoucherValue(15);
+                      } else if (nextType === 'FIXED' && newVoucherValue <= 100) {
+                        setNewVoucherValue(20000);
+                      }
+                    }}
+                    options={[
+                      { value: 'PERCENT', label: 'Theo phần trăm (%)' },
+                      { value: 'FIXED', label: 'Số tiền thực tế (VNĐ)' }
+                    ]}
+                  />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>{newVoucherDiscountType === 'PERCENT' ? 'Mức Giảm (%):' : 'Số Tiền Giảm (đ):'}</label>
+                  <input
+                    type="number"
+                    className="form-control"
+                    value={newVoucherValue}
+                    onChange={(e) => setNewVoucherValue(e.target.value)}
+                    min="1"
+                    max={newVoucherDiscountType === 'PERCENT' ? '100' : undefined}
+                    placeholder={newVoucherDiscountType === 'PERCENT' ? '15' : '20000'}
+                  />
+                </div>
+                <div className="form-group">
+                  <label>{newVoucherDiscountType === 'PERCENT' ? 'Giảm Tối Đa (VNĐ):' : 'Giảm Tối Đa:'}</label>
+                  <input
+                    type="number"
+                    className="form-control"
+                    value={newVoucherDiscountType === 'PERCENT' ? (newVoucherMaxDiscount || '') : ''}
+                    onChange={(e) => setNewVoucherMaxDiscount(e.target.value)}
+                    min="0"
+                    step="5000"
+                    disabled={newVoucherDiscountType === 'FIXED'}
+                    placeholder={newVoucherDiscountType === 'PERCENT' ? '0 = Không giới hạn' : 'Không áp dụng'}
+                  />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Lượt / Mỗi Tài Khoản:</label>
+                  <input
+                    type="number"
+                    className="form-control"
+                    value={newVoucherMaxUsesPerUser}
+                    onChange={(e) => setNewVoucherMaxUsesPerUser(e.target.value)}
+                    min="1"
+                    placeholder="1"
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Tổng Lượt Toàn Hệ Thống:</label>
+                  <input
+                    type="number"
+                    className="form-control"
+                    value={newVoucherMaxUses}
+                    onChange={(e) => setNewVoucherMaxUses(e.target.value)}
+                    min="1"
+                    placeholder="100"
+                  />
+                </div>
+              </div>
+            </div>
+          </window.ModalBase>
         )}
       </div>
     );

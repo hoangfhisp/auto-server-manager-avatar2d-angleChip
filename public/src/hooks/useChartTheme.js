@@ -17,8 +17,9 @@ window.useChartTheme = function useChartTheme() {
       isDark,
       textPrimary: val('--text-primary', isDark ? '#f8fafc' : '#1d1d1f'),
       textSecondary: val('--text-secondary', isDark ? '#94a3b8' : '#515154'),
+      tooltipBg: isDark ? 'rgba(18, 24, 36, 0.94)' : 'rgba(255, 255, 255, 0.96)',
       gridColor: val('--glass-border-subtle', isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.06)'),
-      borderColor: val('--glass-border', isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)'),
+      borderColor: val('--glass-border', isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.12)'),
       fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', sans-serif",
       colors: {
         blue: val('--apple-blue', isDark ? '#0a84ff' : '#0071e3'),

@@ -30,17 +30,20 @@ const DEFAULT_USER_TABS = [
 window.MobileBottomNav = function MobileBottomNav({
   activeTab = 'management',
   onSelectTab,
-  customTabs = null
+  customTabs = null,
+  currentUserEmail = ''
 }) {
   const tabs = Array.isArray(customTabs) && customTabs.length > 0
     ? customTabs
     : DEFAULT_USER_TABS;
+  const avatarChar = currentUserEmail ? String(currentUserEmail).trim()[0]?.toUpperCase() : '';
 
   return (
     <nav className="mobile-bottom-nav" aria-label="Thanh điều hướng di động">
       <div className="mobile-nav-pill-container">
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
+          const showAvatar = tab.id === 'account' && avatarChar;
           return (
             <button
               key={tab.id}
@@ -51,8 +54,13 @@ window.MobileBottomNav = function MobileBottomNav({
               title={tab.label}
             >
               <div className="mobile-nav-icon-wrap">
-                <window.Icon name={tab.icon} size={tab.size || 20} />
+                {showAvatar ? (
+                  <span className="mobile-nav-avatar">{avatarChar}</span>
+                ) : (
+                  <window.Icon name={tab.icon} size={tab.size || 20} />
+                )}
               </div>
+              <span className="mobile-nav-label">{tab.label}</span>
               {isActive && <span className="mobile-nav-active-dot" />}
             </button>
           );

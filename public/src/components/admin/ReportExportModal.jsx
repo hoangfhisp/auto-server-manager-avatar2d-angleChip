@@ -3,12 +3,12 @@
   const { formatDate } = window.formatters;
 
   const DATASETS = [
-    { value: 'transactions', label: 'Giao Dịch Ví (Transactions)' },
-    { value: 'revenue', label: 'Chuỗi Doanh Thu BI (Revenue)' },
-    { value: 'users', label: 'Danh Sách Người Dùng (Users)' },
-    { value: 'rentals', label: 'Slot Thuê Bot (Rentals)' },
-    { value: 'audit-logs', label: 'Nhật Ký Kiểm Toán (Audit Logs)' },
-    { value: 'proxy-migration-logs', label: 'Lịch Sử Điều Phối Proxy' }
+    { value: 'transactions', label: 'Giao Dịch Ví (Transactions)', placeholder: 'Email khách, mã đơn hàng, mô tả...' },
+    { value: 'revenue', label: 'Chuỗi Doanh Thu BI (Revenue)', placeholder: 'Không cần từ khóa (lọc theo ngày & chu kỳ)' },
+    { value: 'users', label: 'Danh Sách Người Dùng (Users)', placeholder: 'Email, số điện thoại...' },
+    { value: 'rentals', label: 'Slot Thuê Bot (Rentals)', placeholder: 'Tên tài khoản bot, tên gói...' },
+    { value: 'audit-logs', label: 'Nhật Ký Kiểm Toán (Audit Logs)', placeholder: 'Email Admin, hành động, đối tượng...' },
+    { value: 'proxy-migration-logs', label: 'Lịch Sử Điều Phối Proxy', placeholder: 'Lý do di dời, tên tài khoản...' }
   ];
 
   function ReportExportModal({ defaultDataset = 'transactions', defaultFilters = {}, onClose }) {
@@ -21,6 +21,8 @@
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [successMsg, setSuccessMsg] = useState('');
+
+    const activeDatasetMeta = DATASETS.find((d) => d.value === dataset) || DATASETS[0];
 
     const handleExport = async (e) => {
       if (e) e.preventDefault();
@@ -50,8 +52,8 @@
 
     return (
       <window.ModalBase
-        title="Xuất Báo Cáo CSV (UTF-8 BOM)"
-        subtitle="Tải dữ liệu chuẩn Excel RFC 4180 đã chống Formula Injection"
+        title="Xuất Báo Cáo CSV"
+        subtitle="File CSV đã gồm cột tên người dùng, tài khoản bot, proxy và trạng thái tiếng Việt dễ đọc"
         icon="download"
         iconColor="var(--apple-green)"
         size="md"
@@ -94,16 +96,12 @@
           )}
 
           <div className="form-group">
-            <label>Tập Dữ Liệu Xuất (Dataset):</label>
-            <select
-              className="form-control"
+            <label>Chọn Loại Dữ Liệu Xuất:</label>
+            <window.CustomSelect
               value={dataset}
-              onChange={(e) => setDataset(e.target.value)}
-            >
-              {DATASETS.map((ds) => (
-                <option key={ds.value} value={ds.value}>{ds.label}</option>
-              ))}
-            </select>
+              onChange={(val) => setDataset(val)}
+              options={DATASETS}
+            />
           </div>
 
           <div className="form-row">
@@ -129,48 +127,59 @@
 
           {dataset === 'revenue' && (
             <div className="form-group">
-              <label>Chu Kỳ Tổng Hợp (Granularity):</label>
-              <select
-                className="form-control"
+              <label>Chu Kỳ Tổng Hợp:</label>
+              <window.CustomSelect
                 value={granularity}
-                onChange={(e) => setGranularity(e.target.value)}
-              >
-                <option value="day">Theo Ngày (Day)</option>
-                <option value="week">Theo Tuần (Week)</option>
-                <option value="month">Theo Tháng (Month)</option>
-              </select>
+                onChange={(val) => setGranularity(val)}
+                options={[
+                  { value: 'day', label: 'Theo Ngày' },
+                  { value: 'week', label: 'Theo Tuần' },
+                  { value: 'month', label: 'Theo Tháng' },
+                  { value: 'year', label: 'Theo Năm' }
+                ]}
+              />
             </div>
           )}
 
           {dataset === 'transactions' && (
             <div className="form-group">
               <label>Loại Giao Dịch:</label>
-              <select
-                className="form-control"
+              <window.CustomSelect
                 value={type}
-                onChange={(e) => setType(e.target.value)}
-              >
-                <option value="">Tất Cả Loại Giao Dịch</option>
-                <option value="TOPUP">TOPUP (Nạp tiền)</option>
-                <option value="RENTAL">RENTAL (Thuê mới)</option>
-                <option value="RENEWAL">RENEWAL (Gia hạn)</option>
-                <option value="REFUND">REFUND (Hoàn tiền)</option>
-                <option value="ADMIN_CREDIT">ADMIN_CREDIT (Admin cộng)</option>
-                <option value="ADMIN_DEBIT">ADMIN_DEBIT (Admin trừ)</option>
-              </select>
+                onChange={(val) => setType(val)}
+                options={[
+                  { value: '', label: 'Tất Cả Loại Giao Dịch' },
+                  { value: 'TOPUP', label: 'Nạp tiền (TOPUP)' },
+                  { value: 'RENTAL', label: 'Thuê bot mới (RENTAL)' },
+                  { value: 'RENEWAL', label: 'Gia hạn bot (RENEWAL)' },
+                  { value: 'REFUND', label: 'Hoàn tiền hủy gói (REFUND)' },
+                  { value: 'ADMIN_CREDIT', label: 'Admin cộng tiền (ADMIN_CREDIT)' },
+                  { value: 'ADMIN_DEBIT', label: 'Admin trừ tiền (ADMIN_DEBIT)' }
+                ]}
+              />
             </div>
           )}
 
-          <div className="form-group">
-            <label>Từ Khóa Lọc (Tùy Chọn):</label>
-            <input
-              type="text"
-              className="form-control"
-              placeholder="Email, mã đơn hàng, hành động..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
+          {dataset !== 'revenue' && (
+            <div className="form-group">
+              <label>
+                <span>Từ Khóa Lọc (Tùy Chọn)</span>
+                {window.InfoTooltip && (
+                  <window.InfoTooltip
+                    title="Từ khóa lọc là gì?"
+                    text="Nhập một phần email, tên tài khoản bot, mã đơn hàng hoặc lý do để chỉ xuất các dòng khớp với từ khóa đó. Để trống nếu muốn xuất toàn bộ."
+                  />
+                )}
+              </label>
+              <input
+                type="text"
+                className="form-control"
+                placeholder={activeDatasetMeta.placeholder}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+          )}
         </form>
       </window.ModalBase>
     );

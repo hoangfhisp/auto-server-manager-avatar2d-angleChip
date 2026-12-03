@@ -11,10 +11,45 @@
     selectFilters = [],
     onReset,
     onRefresh,
-    onExport,
     loading = false,
     extraActions = null
   }) {
+    const [localSearch, setLocalSearch] = React.useState(search || '');
+    const debounceRef = React.useRef(null);
+    const onSearchChangeRef = React.useRef(onSearchChange);
+    onSearchChangeRef.current = onSearchChange;
+
+    React.useEffect(() => {
+      setLocalSearch(search || '');
+    }, [search]);
+
+    React.useEffect(() => () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    }, []);
+
+    const handleSearchInputChange = (val) => {
+      setLocalSearch(val);
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      if (val === '') {
+        if (onSearchChangeRef.current) onSearchChangeRef.current('');
+        return;
+      }
+      debounceRef.current = setTimeout(() => {
+        if (onSearchChangeRef.current) onSearchChangeRef.current(val);
+      }, 300);
+    };
+
+    const handleSearchKeyDown = (e) => {
+      if (e.key === 'Enter') {
+        if (debounceRef.current) clearTimeout(debounceRef.current);
+        if (onSearchChangeRef.current) onSearchChangeRef.current(localSearch);
+      }
+    };
+
+    const handleUnifiedRefresh = () => {
+      if (onRefresh) onRefresh();
+    };
+
     return (
       <div className="admin-filter-bar">
         <div className="admin-filter-row">
@@ -29,8 +64,9 @@
                   type="text"
                   className="form-control admin-filter-input-with-icon"
                   placeholder={searchPlaceholder}
-                  value={search}
-                  onChange={(e) => onSearchChange(e.target.value)}
+                  value={localSearch}
+                  onChange={(e) => handleSearchInputChange(e.target.value)}
+                  onKeyDown={handleSearchKeyDown}
                 />
               </div>
             </div>
@@ -39,15 +75,12 @@
           {selectFilters.map((sf) => (
             <div key={sf.key} className="admin-filter-field">
               <label className="admin-filter-label">{sf.label}</label>
-              <select
-                className="form-control"
+              <window.CustomSelect
+                compact={true}
                 value={sf.value}
-                onChange={(e) => sf.onChange(e.target.value)}
-              >
-                {(sf.options || []).map((opt) => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
-                ))}
-              </select>
+                onChange={(val) => sf.onChange(val)}
+                options={sf.options || []}
+              />
             </div>
           ))}
 
@@ -75,39 +108,30 @@
           )}
 
           <div className="admin-filter-actions">
-            {onReset && (
+            {extraActions}
+            {(onRefresh || onReset) && (
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={onReset}
-                title="Đặt lại bộ lọc"
-              >
-                <window.Icon name="rotate-ccw" size={13} />
-                <span>Đặt Lại</span>
-              </button>
-            )}
-            {onRefresh && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={onRefresh}
+                onClick={handleUnifiedRefresh}
                 disabled={loading}
+                title="Làm mới dữ liệu"
               >
                 <window.Icon name="refresh-cw" size={13} />
                 <span>{loading ? 'Đang tải...' : 'Làm Mới'}</span>
               </button>
             )}
-            {onExport && (
+            {onReset && (
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={onExport}
+                className="btn btn-secondary btn-sm admin-filter-reset-icon"
+                onClick={onReset}
+                title="Đặt lại toàn bộ bộ lọc"
+                aria-label="Đặt lại bộ lọc"
               >
-                <window.Icon name="download" size={13} />
-                <span>Xuất CSV</span>
+                <window.Icon name="rotate-ccw" size={13} />
               </button>
             )}
-            {extraActions}
           </div>
         </div>
       </div>

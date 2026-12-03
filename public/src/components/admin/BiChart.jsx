@@ -6,6 +6,7 @@ const DEFAULT_CHART_OPTIONS = {};
 const DEFAULT_CHART_THEME = {
   textPrimary: '#f8fafc',
   textSecondary: '#94a3b8',
+  tooltipBg: 'rgba(18, 24, 36, 0.94)',
   gridColor: 'rgba(255, 255, 255, 0.06)',
   borderColor: 'rgba(255, 255, 255, 0.1)',
   fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', sans-serif",
@@ -68,10 +69,13 @@ window.BiChart = function BiChart({
           }
         },
         tooltip: {
+          backgroundColor: chartTheme.tooltipBg || (chartTheme.isDark === false ? 'rgba(255, 255, 255, 0.96)' : 'rgba(18, 24, 36, 0.94)'),
           titleColor: chartTheme.textPrimary,
           bodyColor: chartTheme.textSecondary,
           borderColor: chartTheme.borderColor,
-          borderWidth: 1
+          borderWidth: 1,
+          padding: 10,
+          cornerRadius: 8
         }
       },
       ...(isPieLike ? {} : {

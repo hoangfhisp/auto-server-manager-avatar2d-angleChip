@@ -175,18 +175,17 @@ window.FishSetupModal = function FishSetupModal({
               <strong>Sao Chép Cài Đặt Từ Nick Khác:</strong>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, justifyContent: 'flex-end', minWidth: '240px' }}>
-              <select
-                className="form-control"
-                style={{ padding: '4px 8px', fontSize: '0.82rem', height: '32px', flex: 1, maxWidth: '240px' }}
-                value={copyFromId}
-                onChange={(e) => setCopyFromId(e.target.value)}
-              >
-                {otherAccounts.map(a => (
-                  <option key={a.id} value={a.id}>
-                    {a.username} ({a.serverName || 'Hoàn Mỹ'})
-                  </option>
-                ))}
-              </select>
+              <div style={{ flex: 1, maxWidth: '240px' }}>
+                <window.CustomSelect
+                  compact={true}
+                  value={copyFromId}
+                  onChange={(val) => setCopyFromId(val)}
+                  options={otherAccounts.map(a => ({
+                    value: a.id,
+                    label: `${a.username} (${a.serverName || 'Hoàn Mỹ'})`
+                  }))}
+                />
+              </div>
               <button
                 type="button"
                 className="btn btn-sm btn-secondary"
@@ -250,28 +249,20 @@ window.FishSetupModal = function FishSetupModal({
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
             <div className="form-group" style={{ margin: 0 }}>
               <label>Tự mua cần câu khi hỏng/hết:</label>
-              <select
-                className="form-control"
+              <window.CustomSelect
                 value={fishState.rodType}
-                onChange={(e) => setFishState({ ...fishState, rodType: Number(e.target.value) })}
-              >
-                {rodOptions.map(r => (
-                  <option key={r.value} value={r.value}>{r.label}</option>
-                ))}
-              </select>
+                onChange={(val) => setFishState({ ...fishState, rodType: Number(val) })}
+                options={rodOptions}
+              />
             </div>
 
             <div className="form-group" style={{ margin: 0 }}>
               <label>Cách bán / xử lý cá khi đầy:</label>
-              <select
-                className="form-control"
+              <window.CustomSelect
                 value={fishState.sellFishType}
-                onChange={(e) => setFishState({ ...fishState, sellFishType: Number(e.target.value) })}
-              >
-                {sellFishOptions.map(s => (
-                  <option key={s.value} value={s.value}>{s.label}</option>
-                ))}
-              </select>
+                onChange={(val) => setFishState({ ...fishState, sellFishType: Number(val) })}
+                options={sellFishOptions}
+              />
             </div>
           </div>
 

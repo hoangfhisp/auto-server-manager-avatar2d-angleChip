@@ -39,6 +39,10 @@
 
     extendRental(accountId, body = {}) {
       return http().post(`/api/admin/rentals/${encodeURIComponent(accountId)}/extend`, body);
+    },
+
+    getCancelPreview(accountId) {
+      return http().get(`/api/admin/rentals/${encodeURIComponent(accountId)}/cancel-preview`);
     }
   };
 

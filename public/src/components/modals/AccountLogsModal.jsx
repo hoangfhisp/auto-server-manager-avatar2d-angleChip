@@ -487,17 +487,19 @@ window.AccountLogsModal = function AccountLogsModal({ account, onClose, isAdmin 
 
             return (
               <div key={idx} className="account-logs-row">
-                <span className="account-logs-time">
-                  {log.timestamp || '--:--:--'}
-                </span>
-                <span className={`account-logs-tag ${tagInfo.className}`}>
-                  {tagInfo.tag}
-                </span>
-                {username && (
-                  <span className="account-logs-user-badge">
-                    [{username}]
+                <div className="account-logs-meta">
+                  <span className="account-logs-time">
+                    {log.timestamp || '--:--:--'}
                   </span>
-                )}
+                  <span className={`account-logs-tag ${tagInfo.className}`}>
+                    {tagInfo.tag}
+                  </span>
+                  {username && (
+                    <span className="account-logs-user-badge">
+                      [{username}]
+                    </span>
+                  )}
+                </div>
                 <span className={`account-logs-text ${tagInfo.textClass}`}>
                   {renderLogText(text)}
                 </span>

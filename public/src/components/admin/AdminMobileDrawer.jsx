@@ -1,10 +1,8 @@
 (() => {
-  const { useState } = React;
-
   const MOBILE_SECTIONS = [
     { id: 'overview', label: 'Tổng Quan BI', icon: 'bar-chart-2' },
     { id: 'users', label: 'Người Dùng', icon: 'users' },
-    { id: 'transactions', label: 'Giao Dịch & Thuê Bot', icon: 'credit-card' },
+    { id: 'transactions', label: 'Giao Dịch & Thuê', icon: 'credit-card' },
     { id: 'data-quality', label: 'Dữ Liệu & Proxy', icon: 'database' },
     { id: 'audit-logs', label: 'Audit Logs', icon: 'file-text' }
   ];
@@ -12,11 +10,10 @@
   function AdminMobileDrawer({
     activeSection = 'overview',
     onSelectSection,
-    onBackToBots,
-    onOpenExport
+    onOpenExport,
+    onOpenHealth,
+    healthHasAlert = false
   }) {
-    const [showQuickActions, setShowQuickActions] = useState(false);
-
     return (
       <div className="admin-mobile-drawer">
         <div className="admin-mobile-drawer-head">
@@ -25,50 +22,36 @@
             <span>Admin BI & Quản Trị</span>
           </div>
           <div className="admin-toolbar-cluster">
+            {onOpenHealth && (
+              <button
+                type="button"
+                className={`btn btn-sm admin-health-trigger ${healthHasAlert ? 'btn-danger-outline is-alert' : 'btn-secondary'}`}
+                onClick={onOpenHealth}
+                aria-label="Sức khỏe hệ thống"
+              >
+                <window.Icon name="activity" size={13} />
+                <span className={`admin-health-dot ${healthHasAlert ? 'is-alert' : 'is-ok'}`} />
+              </button>
+            )}
             {onOpenExport && (
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
+                className="btn btn-primary btn-sm"
                 onClick={onOpenExport}
               >
                 <window.Icon name="download" size={13} />
                 <span>CSV</span>
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setShowQuickActions((prev) => !prev)}
-            >
-              <window.Icon name={showQuickActions ? 'chevronUp' : 'chevronDown'} size={13} />
-            </button>
           </div>
         </div>
 
-        {showQuickActions && onBackToBots && (
-          <div className="admin-inline-alert is-info">
-            <span className="admin-inline-alert-body">
-              <window.Icon name="bot" size={14} />
-              <span>Chế độ quản trị hệ thống</span>
-            </span>
-            <button
-              type="button"
-              className="btn btn-secondary btn-xs"
-              onClick={onBackToBots}
-            >
-              <window.Icon name="arrow-left" size={12} /> Về Bot Manager
-            </button>
-          </div>
-        )}
-
-        <div className="admin-mobile-scroll-tabs" role="tablist" aria-label="Phân hệ Admin">
+        <div className="admin-mobile-chips" role="tablist">
           {MOBILE_SECTIONS.map((sec) => (
             <button
               key={sec.id}
               type="button"
-              role="tab"
-              aria-selected={activeSection === sec.id}
-              className={`admin-mobile-tab-btn ${activeSection === sec.id ? 'active' : ''}`}
+              className={`admin-mobile-chip ${activeSection === sec.id ? 'active' : ''}`}
               onClick={() => onSelectSection && onSelectSection(sec.id)}
             >
               <window.Icon name={sec.icon} size={13} />

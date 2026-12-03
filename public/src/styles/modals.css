@@ -452,6 +452,26 @@ select.form-control option:disabled {
   box-sizing: border-box;
 }
 
+.custom-select-wrapper.is-open {
+  z-index: 1200;
+}
+
+.custom-select-wrapper.is-compact {
+  width: auto;
+  min-width: 110px;
+}
+
+.custom-select-wrapper.is-compact .custom-select-control {
+  min-height: 34px;
+  padding: 5px 10px;
+  font-size: 0.82rem;
+}
+
+.custom-select-wrapper.is-disabled .custom-select-control {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .custom-select-control {
   width: 100%;
   min-height: 40px;
@@ -463,9 +483,32 @@ select.form-control option:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   cursor: pointer;
   transition: var(--transition-fast);
   user-select: none;
+  box-sizing: border-box;
+}
+
+[data-theme="light"] .custom-select-control {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.14);
+  color: #1d1d1f;
+}
+
+.custom-select-value {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.select-value-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .custom-select-control.open {
@@ -491,6 +534,12 @@ select.form-control option:disabled {
   box-shadow: 0 20px 48px rgba(0, 0, 0, 0.95);
   z-index: 999999;
   box-sizing: border-box;
+}
+
+.custom-select-menu.is-portal {
+  position: fixed;
+  z-index: 100050;
+  right: auto;
 }
 
 [data-theme="light"] .custom-select-menu {
@@ -2047,8 +2096,16 @@ select.rms-rounds-select {
   display: flex;
   gap: 8px;
   align-items: flex-start;
-  padding: 3px 0;
+  padding: 5px 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+}
+
+.account-logs-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 [data-theme="light"] .account-logs-row {
@@ -2200,24 +2257,85 @@ select.rms-rounds-select {
 
 .account-logs-text {
   word-break: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
   flex: 1;
 }
 
-.account-logs-text-farm { color: var(--apple-green); }
-.account-logs-text-fish { color: var(--apple-teal); }
-.account-logs-text-ore { color: var(--apple-orange); }
-.account-logs-text-network { color: var(--apple-blue); }
-.account-logs-text-error { color: var(--apple-red); }
-.account-logs-text-event { color: #e599ff; font-weight: 500; }
-.account-logs-text-default { color: #e1e1e6; }
+@media (max-width: 768px) {
+  .account-logs-row {
+    flex-direction: column;
+    gap: 4px;
+    padding: 7px 4px;
+  }
 
-[data-theme="light"] .account-logs-text-farm { color: #1e7e34; }
-[data-theme="light"] .account-logs-text-fish { color: #0071e3; }
-[data-theme="light"] .account-logs-text-ore { color: #c96d00; }
-[data-theme="light"] .account-logs-text-network { color: #0071e3; }
-[data-theme="light"] .account-logs-text-error { color: #d70015; }
-[data-theme="light"] .account-logs-text-event { color: #8f1cd9; font-weight: 500; }
-[data-theme="light"] .account-logs-text-default { color: var(--text-primary); }
+  .account-logs-meta {
+    width: 100%;
+  }
+
+  .account-logs-text {
+    width: 100%;
+    line-height: 1.55;
+  }
+}
+
+.account-logs-text-farm {
+  color: var(--apple-green);
+}
+
+.account-logs-text-fish {
+  color: var(--apple-teal);
+}
+
+.account-logs-text-ore {
+  color: var(--apple-orange);
+}
+
+.account-logs-text-network {
+  color: var(--apple-blue);
+}
+
+.account-logs-text-error {
+  color: var(--apple-red);
+}
+
+.account-logs-text-event {
+  color: #e599ff;
+  font-weight: 500;
+}
+
+.account-logs-text-default {
+  color: #e1e1e6;
+}
+
+[data-theme="light"] .account-logs-text-farm {
+  color: #1e7e34;
+}
+
+[data-theme="light"] .account-logs-text-fish {
+  color: #0071e3;
+}
+
+[data-theme="light"] .account-logs-text-ore {
+  color: #c96d00;
+}
+
+[data-theme="light"] .account-logs-text-network {
+  color: #0071e3;
+}
+
+[data-theme="light"] .account-logs-text-error {
+  color: #d70015;
+}
+
+[data-theme="light"] .account-logs-text-event {
+  color: #8f1cd9;
+  font-weight: 500;
+}
+
+[data-theme="light"] .account-logs-text-default {
+  color: var(--text-primary);
+}
 
 .account-logs-footer {
   display: flex;
@@ -2336,7 +2454,9 @@ select.rms-rounds-select {
 }
 
 @keyframes proxy-spin {
-  100% { transform: rotate(360deg); }
+  100% {
+    transform: rotate(360deg);
+  }
 }
 
 .proxy-right-group {
@@ -3472,7 +3592,3 @@ select.rms-rounds-select {
   margin-bottom: 8px;
   opacity: 0.6;
 }
-
-
-
-

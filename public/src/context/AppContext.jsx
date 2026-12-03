@@ -33,6 +33,7 @@ window.AppProvider = function AppProvider({ children }) {
   const sseRef = useRef(null);
   const terminalRef = useRef(null);
   const lastFetchAccountsTimeRef = useRef(0);
+  const initialHydratedUserIdRef = useRef(null);
 
   // Check session via HttpOnly Cookie refresh on mount
   useEffect(() => {
@@ -125,6 +126,7 @@ window.AppProvider = function AppProvider({ children }) {
 
               await Promise.all(preTasks);
 
+              initialHydratedUserIdRef.current = userData.id || userData.email || 'hydrated';
               await finalizeLoading();
               if (!isMounted) return;
               setIsAuthLoading(false);
@@ -148,6 +150,7 @@ window.AppProvider = function AppProvider({ children }) {
     // Listen to unauthorized event
     const handleUnauthorized = () => {
       if (isMounted) {
+        initialHydratedUserIdRef.current = null;
         if (sseRef.current) {
           try { sseRef.current.close(); } catch (e) {}
           sseRef.current = null;
@@ -186,6 +189,7 @@ window.AppProvider = function AppProvider({ children }) {
   }, []);
 
   const logoutUser = useCallback(async () => {
+    initialHydratedUserIdRef.current = null;
     try {
       if (window.authService) await window.authService.logout();
     } catch (e) { }
@@ -281,20 +285,27 @@ window.AppProvider = function AppProvider({ children }) {
     if (!isAuthenticated || !currentUser) return;
 
     const isAdmin = String(currentUser.role || '').toLowerCase() === 'admin';
+    const currentKey = currentUser.id || currentUser.email || 'hydrated';
+    const skipInitialBurst = Boolean(initialHydratedUserIdRef.current && initialHydratedUserIdRef.current === currentKey);
+    if (skipInitialBurst) {
+      initialHydratedUserIdRef.current = null;
+    }
 
-    // Always fetch fresh status and accounts for the active authenticated user
-    fetchStatus();
-    fetchAccounts();
+    if (!skipInitialBurst) {
+      // Fetch fresh status and accounts when logging in manually or switching user
+      fetchStatus();
+      fetchAccounts();
 
-    if (isAdmin) {
-      fetchFiles();
-      fetchProxies();
-      fetchJars();
-      fetchLogs();
-    } else {
-      setFiles([]);
-      setProxies([]);
-      setLogs([]);
+      if (isAdmin) {
+        fetchFiles();
+        fetchProxies();
+        fetchJars();
+        fetchLogs();
+      } else {
+        setFiles([]);
+        setProxies([]);
+        setLogs([]);
+      }
     }
 
     let isCancelled = false;
@@ -665,7 +676,7 @@ window.AppProvider = function AppProvider({ children }) {
       const remainingHours = Math.floor((remainingMs % 86400000) / 3600000);
       const timeStr = remainingDays > 0 ? `${remainingDays} ngày ${remainingHours} giờ` : `${remainingHours} giờ`;
 
-      const effectivePrice = targetAcc.effectivePriceMonth || 50000;
+      const effectivePrice = targetAcc.effectivePriceMonth ?? 50000;
       const remainingSeconds = Math.round(remainingMs / 1000);
       const totalMonthSeconds = 30 * 86400;
       const grossRefund = remainingSeconds > 0 ? Math.floor((remainingSeconds / totalMonthSeconds) * effectivePrice) : 0;
@@ -683,9 +694,23 @@ window.AppProvider = function AppProvider({ children }) {
               <window.Icon name="clock" size={16} /> Thông tin thời gian & Đơn giá:
             </div>
             <div>• Thời gian còn lại: <strong>{timeStr}</strong></div>
-            <div>• Đơn giá gói thực tế: <strong>{window.formatters.formatMoney(effectivePrice, true)}/tháng</strong></div>
+            <div>
+              • Đơn giá gói thực tế: <strong>{window.formatters.formatMoney(effectivePrice, true)}/tháng</strong>{' '}
+              {window.InfoTooltip && (
+                <window.InfoTooltip
+                  title="Đơn giá gói thực tế là gì?"
+                  text="Là đơn giá bình quân gia quyền theo số tiền bạn đã thực trả (đã trừ voucher/khuyến mãi hoặc chia đều nếu có ngày tặng miễn phí 0đ), dùng làm căn cứ hoàn tiền minh bạch."
+                />
+              )}
+            </div>
             <div>
               • Phí hủy dịch vụ ({cancelFeePercent}%):{' '}
+              {window.InfoTooltip && (
+                <window.InfoTooltip
+                  title="Phí hủy dịch vụ"
+                  text="Phí vận hành được khấu trừ trên giá trị thời gian còn lại theo cấu hình hiện hành của hệ thống."
+                />
+              )}{' '}
               <strong className={cancelFeePercent > 0 ? 'plan-refund-fee-danger' : 'plan-refund-fee-free'}>
                 {cancelFeePercent > 0 ? `-${window.formatters.formatMoney(cancelFee, true)}` : 'Miễn phí (0%)'}
               </strong>
