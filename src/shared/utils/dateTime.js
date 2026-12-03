@@ -187,6 +187,9 @@ class DateTimeUtil {
   static toUtc7BucketKey(dateInput, granularity = 'day') {
     if (granularity === 'week') return DateTimeUtil.toUtc7WeekKey(dateInput);
     if (granularity === 'month') return DateTimeUtil.toUtc7MonthKey(dateInput);
+    if (granularity === 'year') {
+      return DateTimeUtil.toUtc7DayKey(dateInput).slice(0, 4);
+    }
     return DateTimeUtil.toUtc7DayKey(dateInput);
   }
 }

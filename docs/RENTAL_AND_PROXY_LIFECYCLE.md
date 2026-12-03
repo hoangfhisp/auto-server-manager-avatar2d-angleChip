@@ -165,3 +165,17 @@ All proxy migrations are recorded in `proxy_migration_logs` via `MySqlProxyMigra
 2. `AccountService.switchServer` (auto-evacuation when target server reaches 3/3 capacity)
 3. `ProxyService.deleteProxy` (ACID transaction evacuation)
 4. `RentSlotUseCase._moveAccountToProxy`
+
+---
+
+## Admin Rental Extend & Force-Cancel Refund Rules
+* **Extend Billing Modes (`AdminRentalBillingHelper`):**
+  * `FREE`: `0đ` charged; dilutes `effectivePriceMonth` via weighted average (`(oldRemainingValue + chargedAmount) / totalNewMonths`) so gifted days cannot inflate refunds.
+  * `PLAN_PRICE`: charges `rawPrice = round(planBasePrice * days / 30)` minus Option A tiered `durationDiscounts` (highest achieved tier where `days >= months * 30`, toggleable via `applyDurationDiscount`) and adds that real value into `effectivePriceMonth`.
+  * `DISCOUNT_PERCENT`: applies Option A `durationDiscounts` first (when enabled) and then Admin's extra `%` discount, adding only the final discounted amount into `effectivePriceMonth`.
+  * **External Cash Double-Entry (`deductUserWallet = false`):** When `chargedAmount > 0` without deducting the user's wallet, records a balanced pair (`TOPUP +chargedAmount` with `cashAmount = chargedAmount` + `RENEWAL -chargedAmount`) in the same DB transaction so `user.balance` is unchanged, `checkLedgerMath` passes, and BI `netRevenue` remains accurate if the user later cancels.
+* **Force-Cancel Modes (`AdminRentalManagementUseCase`):**
+  * `PRO_RATA`: refunds pro-rata remaining value minus system `cancelFeePercent` (matches User `CancelSlotUseCase`).
+  * `FULL_REFUND`: refunds **100% of remaining unused value (`grossRefund`) with 0% cancellation fee**.
+  * `NO_REFUND`: `0đ` refund.
+  * `CUSTOM`: explicit admin-entered `refundAmount`.

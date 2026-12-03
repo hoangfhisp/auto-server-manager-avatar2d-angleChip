@@ -167,6 +167,11 @@ Triggered automatically when a payOS payment is confirmed or balance changes:
 | `DELETE` | `/api/accounts/:id` | User (Owner/Admin) | Delete account profile and clear session logs |
 | `POST` | `/api/accounts/:id/reset` | User (Owner/Admin) | Reset accumulated coin and heart counters in mod RMS |
 | `POST` | `/api/accounts/:id/switch-server` | Admin | Migrate bot between Hoàn Mỹ (0) and Diệu Kỳ (1) |
+| `GET` | `/api/accounts/inspect-rms` | Admin | Inspect and decode binary `.rs` RMS files for an account |
+| `GET` | `/api/accounts/audit-rms` | Admin | Audit web settings against binary RMS files |
+| `POST` | `/api/accounts/fix-rms` | Admin | Re-write and sync web settings to binary RMS files |
+| `POST` | `/api/accounts/random-test-rms` | Admin | Run multi-round randomized write/decode RMS verification |
+| `POST` | `/api/accounts/restore-original-rms` | Admin | Restore original account web settings back into binary RMS |
 
 ### Multi-Tenant Rental Engine (`/api/rental`)
 

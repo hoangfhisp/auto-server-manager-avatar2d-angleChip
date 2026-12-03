@@ -21,23 +21,15 @@ class ManageRentalAllocationsUseCase {
     this.auditLogService = auditLogService;
   }
 
-  async getAllocationConfig() {
+  async getAllocationConfig(options = {}) {
+    const scope = String(options.scope || 'all').toLowerCase();
     let rules = null;
     let topupDb = null;
-    try { rules = await this.settingRepo.get('rental_allocation_rules'); } catch (e) {}
-    try { topupDb = await this.settingRepo.get('topup_settings'); } catch (e) {}
-
-    const [files, proxies, vouchers] = await Promise.all([
-      this.fileRepo.findAll(),
-      this.proxyRepo.findAll(),
-      this.voucherRepo.findAll()
-    ]);
+    try { rules = await this.settingRepo.get('rental_allocation_rules'); } catch (e) { }
+    try { topupDb = await this.settingRepo.get('topup_settings'); } catch (e) { }
 
     const mergedRules = buildMergedRules(rules || {}, topupDb);
-    const activeVouchers = (vouchers || []).filter(v => !v.deletedAt);
-
-    return {
-      rules: mergedRules,
+    const envMeta = {
       payosEnv: {
         configuredInEnv: Boolean(config.payos?.clientId && config.payos?.apiKey && config.payos?.checksumKey),
         enabled: Boolean(config.payos?.enabled),
@@ -53,11 +45,52 @@ class ManageRentalAllocationsUseCase {
         baseUrl: config.proxyVn?.baseUrl || 'https://proxy.vn/apiv2',
         defaultCategory: config.proxyVn?.defaultCategory || 'DatacenterA',
         defaultType: config.proxyVn?.defaultType || 'SOCKS5'
-      },
+      }
+    };
+
+    if (scope === 'config') {
+      const files = await this.fileRepo.findAll();
+      return {
+        rules: mergedRules,
+        ...envMeta,
+        availableFiles: files.map(f => ({ id: f.id, name: f.name, modType: f.modType }))
+      };
+    }
+
+    const [files, proxies, vouchers] = await Promise.all([
+      this.fileRepo.findAll(),
+      this.proxyRepo.findAll(),
+      this.voucherRepo.findAll()
+    ]);
+
+    const activeVouchers = (vouchers || []).filter(v => !v.deletedAt);
+
+    return {
+      rules: mergedRules,
+      ...envMeta,
       availableFiles: files.map(f => ({ id: f.id, name: f.name, modType: f.modType })),
       availableProxies: proxies.map(p => ({ id: p.id, name: p.name, host: p.host })),
       vouchers: activeVouchers.map(v => v.toPublicJson())
     };
+  }
+
+  async listVouchers() {
+    const vouchers = await this.voucherRepo.findAll();
+    const activeVouchers = (vouchers || []).filter(v => !v.deletedAt);
+    return {
+      vouchers: activeVouchers.map(v => v.toPublicJson()),
+      total: activeVouchers.length
+    };
+  }
+
+  async getVoucherCount() {
+    if (typeof this.voucherRepo.countActive === 'function') {
+      const count = await this.voucherRepo.countActive();
+      return { count: Number(count || 0) };
+    }
+    const vouchers = await this.voucherRepo.findAll();
+    const count = (vouchers || []).filter(v => !v.deletedAt).length;
+    return { count };
   }
 
   async updateAllocationRules(newRules, actor = null) {
@@ -69,10 +102,17 @@ class ManageRentalAllocationsUseCase {
 
   async _updateAllocationRulesInternal(newRules, actor = null) {
     let beforeState = null;
-    try { beforeState = await this.settingRepo.get('rental_allocation_rules'); } catch (e) {}
+    try { beforeState = await this.settingRepo.get('rental_allocation_rules'); } catch (e) { }
 
     const sanitizedMerged = await validateAndMergeAllocationRules(newRules, beforeState || {}, this.fileRepo);
     await this.settingRepo.set('rental_allocation_rules', sanitizedMerged, 'Cấu hình bảng giá và quy tắc phân bổ bot tự động');
+
+    if (newRules.cancellationFeePercent !== undefined || sanitizedMerged.cancellationFeePercent !== undefined) {
+      await this.settingRepo.set('rental_cancel_fee_percent', sanitizedMerged.cancellationFeePercent, 'Phí hủy slot hoàn tiền (%)');
+    }
+    if (newRules.minHoldHours !== undefined || sanitizedMerged.minHoldHours !== undefined) {
+      await this.settingRepo.set('rental_min_hold_hours', sanitizedMerged.minHoldHours, 'Số giờ giữ slot tối thiểu trước khi hủy');
+    }
 
     const hasTopupChange =
       newRules.topupPresets !== undefined ||
@@ -81,7 +121,7 @@ class ManageRentalAllocationsUseCase {
 
     if (hasTopupChange) {
       let currentTopup = {};
-      try { currentTopup = (await this.settingRepo.get('topup_settings')) || {}; } catch (e) {}
+      try { currentTopup = (await this.settingRepo.get('topup_settings')) || {}; } catch (e) { }
       const topupSettings = {
         ...currentTopup,
         presets: newRules.topupPresets !== undefined ? sanitizedMerged.topupPresets : (currentTopup.presets ?? sanitizedMerged.topupPresets),
@@ -195,7 +235,7 @@ class ManageRentalAllocationsUseCase {
         metadata,
         ipAddress: actor?.ipAddress || null
       });
-    } catch (e) {}
+    } catch (e) { }
   }
 }
 

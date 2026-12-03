@@ -238,18 +238,17 @@ window.FarmSetupModal = function FarmSetupModal({
               <strong>Sao Chép Cài Đặt Từ Nick Khác:</strong>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, justifyContent: 'flex-end', minWidth: '240px' }}>
-              <select
-                className="form-control"
-                style={{ padding: '4px 8px', fontSize: '0.82rem', height: '32px', flex: 1, maxWidth: '240px' }}
-                value={copyFromId}
-                onChange={(e) => setCopyFromId(e.target.value)}
-              >
-                {otherAccounts.map(a => (
-                  <option key={a.id} value={a.id}>
-                    {a.username} ({a.serverName || 'Hoàn Mỹ'})
-                  </option>
-                ))}
-              </select>
+              <div style={{ flex: 1, maxWidth: '240px' }}>
+                <window.CustomSelect
+                  compact={true}
+                  value={copyFromId}
+                  onChange={(val) => setCopyFromId(val)}
+                  options={otherAccounts.map(a => ({
+                    value: a.id,
+                    label: `${a.username} (${a.serverName || 'Hoàn Mỹ'})`
+                  }))}
+                />
+              </div>
               <button
                 type="button"
                 className="btn btn-sm btn-secondary"
@@ -271,14 +270,14 @@ window.FarmSetupModal = function FarmSetupModal({
           <div className="farm-grid-3" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
             <div className="form-group">
               <label>1. Cơ chế Auto:</label>
-              <select
-                className="form-control"
+              <window.CustomSelect
                 value={farmState.mode}
-                onChange={(e) => setFarmState({ ...farmState, mode: Number(e.target.value) })}
-              >
-                <option value={0}>Lái buôn hỗ trợ (Nhanh)</option>
-                <option value={1}>Farm bình thường</option>
-              </select>
+                onChange={(val) => setFarmState({ ...farmState, mode: Number(val) })}
+                options={[
+                  { value: 0, label: 'Lái buôn hỗ trợ (Nhanh)' },
+                  { value: 1, label: 'Farm bình thường' }
+                ]}
+              />
             </div>
             <div className="form-group">
               <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -294,16 +293,16 @@ window.FarmSetupModal = function FarmSetupModal({
                 />
                 <span>2. Bổ sung vật nuôi:</span>
               </label>
-              <select
-                className="form-control"
+              <window.CustomSelect
                 value={farmState.animal}
-                onChange={(e) => setFarmState({ ...farmState, animal: Number(e.target.value) })}
-              >
-                <option value={0}>🐔 Gà</option>
-                <option value={1}>🦆 Vịt</option>
-                <option value={2}>🐷 Heo</option>
-                <option value={3}>⛔ Không mua thêm</option>
-              </select>
+                onChange={(val) => setFarmState({ ...farmState, animal: Number(val) })}
+                options={[
+                  { value: 0, label: '🐔 Gà' },
+                  { value: 1, label: '🦆 Vịt' },
+                  { value: 2, label: '🐷 Heo' },
+                  { value: 3, label: '⛔ Không mua thêm' }
+                ]}
+              />
             </div>
             <div className="form-group">
               <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -318,15 +317,15 @@ window.FarmSetupModal = function FarmSetupModal({
                 />
                 <span>3. Bổ sung hồ cá:</span>
               </label>
-              <select
-                className="form-control"
+              <window.CustomSelect
                 value={farmState.fish}
-                onChange={(e) => setFarmState({ ...farmState, fish: Number(e.target.value) })}
-              >
-                <option value={0}>🐟 Cá</option>
-                <option value={1}>🐢 Rùa</option>
-                <option value={2}>⛔ Không mua thêm</option>
-              </select>
+                onChange={(val) => setFarmState({ ...farmState, fish: Number(val) })}
+                options={[
+                  { value: 0, label: '🐟 Cá' },
+                  { value: 1, label: '🐢 Rùa' },
+                  { value: 2, label: '⛔ Không mua thêm' }
+                ]}
+              />
             </div>
           </div>
         </div>

@@ -158,16 +158,16 @@ window.TerminalConsole = function TerminalConsole({
 
         {/* Action Toolbar Controls with Vector Icons */}
         <div className="action-toolbar">
-          <select
-            className="form-control terminal-filter-select"
+          <window.CustomSelect
+            compact={true}
+            className="terminal-filter-select"
             value={logFilter}
-            onChange={(e) => setLogFilter(e.target.value)}
-          >
-            <option value="all">Tất cả tài khoản</option>
-            {accountUsernames.map(u => (
-              <option key={u} value={u}>{u}</option>
-            ))}
-          </select>
+            onChange={(val) => setLogFilter(val)}
+            options={[
+              { value: 'all', label: 'Tất cả tài khoản' },
+              ...accountUsernames.map(u => ({ value: u, label: u }))
+            ]}
+          />
 
           {/* Auto Scroll Lock/Toggle Button */}
           <button
@@ -257,11 +257,13 @@ window.TerminalConsole = function TerminalConsole({
               const key = l.id || `${l.timestamp || ''}-${idx}-${(l.text || '').slice(0, 15)}`;
               return (
                 <div key={key} className={`log-item log-${logClass}`}>
-                  <span className="log-time">[{l.timestamp || '--:--:--'}]</span>
-                  <span className={`log-tag-badge ${tagBadge.className}`}>{tagBadge.tag}</span>
-                  {username && (
-                    <span className="log-user-badge">[{username}]</span>
-                  )}
+                  <div className="log-meta-group">
+                    <span className="log-time">[{l.timestamp || '--:--:--'}]</span>
+                    <span className={`log-tag-badge ${tagBadge.className}`}>{tagBadge.tag}</span>
+                    {username && (
+                      <span className="log-user-badge">[{username}]</span>
+                    )}
+                  </div>
                   <span className="log-msg">{renderLogMessage(text)}</span>
                 </div>
               );

@@ -15,10 +15,37 @@ window.BiSparkline = function BiSparkline({
     colors: { blue: '#0a84ff' }
   };
 
+  const CSS_VAR_TO_THEME_KEY = {
+    '--apple-blue': 'blue',
+    '--apple-green': 'green',
+    '--apple-orange': 'orange',
+    '--apple-red': 'red',
+    '--apple-purple': 'purple',
+    '--apple-teal': 'teal',
+    '--apple-gold': 'gold'
+  };
+
+  const resolveCanvasColor = (rawColor, themeColors, fallback) => {
+    if (typeof rawColor === 'string' && rawColor.startsWith('var(')) {
+      const varName = rawColor.slice(4, -1).split(',')[0].trim();
+      if (typeof document !== 'undefined') {
+        const computed = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+        if (computed) return computed;
+      }
+      const themeKey = CSS_VAR_TO_THEME_KEY[varName];
+      if (themeKey && themeColors && themeColors[themeKey]) {
+        return themeColors[themeKey];
+      }
+      return fallback;
+    }
+    return rawColor || fallback;
+  };
+
   const series = Array.isArray(values) && values.length > 0
     ? values
     : (Array.isArray(data) ? data : []);
-  const strokeColor = color || chartTheme.colors?.blue || '#0a84ff';
+  const isDark = chartTheme.isDark !== false;
+  const strokeColor = resolveCanvasColor(color, chartTheme.colors, chartTheme.colors?.blue || '#0a84ff');
 
   useEffect(() => {
     if (chartRef.current) {
@@ -70,7 +97,7 @@ window.BiSparkline = function BiSparkline({
         chartRef.current = null;
       }
     };
-  }, [series, strokeColor]);
+  }, [series, strokeColor, isDark]);
 
   if (!series.length) {
     return <div className={`bi-sparkline-wrapper bi-sparkline-empty ${className}`} />;

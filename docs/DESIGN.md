@@ -66,5 +66,6 @@
 
 ## Admin Dashboard & Mobile Navigation (Updated)
 - **Web Navbar**: Admin Dashboard button placed between theme toggle and settings button.
-- **Mobile Bottom Nav (`<= 768px`)**: 3-tab icon-only dock (`Bot Management` | `Admin Dashboard` | `Account`, with Settings inside Account).
-- **Responsive Tables**: All 5 Admin tables, `.tx-table`, and `.voucher-table` render mobile card layouts below `768px` with zero inline `style={{ }}`.
+- **Mobile Bottom Nav (`<= 768px`)**: 3-tab dock (`Bot` | `Admin` | `Tài Khoản`, with concise labels, account avatar badge, and Settings/Theme inside Account). Mobile top navbar hides theme toggle and duplicate user profile pill.
+- **Responsive Tables & Anti-Overflow**: All 5 Admin tables, `.tx-table`, and `.voucher-table` render mobile card layouts below `768px` with zero inline `style={{ }}`, `min-height: 44px` touch targets (Apple HIG), and strict `overflow-wrap: anywhere` wrapping for long BE values.
+- **Portal Overlays & Mobile Logs**: `.custom-select-menu` renders via `ReactDOM.createPortal(..., document.body)` (`z-index: 100050`) so modal headers/footers never clip dropdowns; log viewers stack metadata above a full-width message on narrow screens.

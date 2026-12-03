@@ -28,8 +28,15 @@ class RmsWriter {
     return Buffer.concat([header, payload]);
   }
 
-  static getModType(account, fileId = 'file_1') {
+  static getModType(account, fileId = 'file_1', botFile = null) {
     try {
+      if (botFile && botFile.modType) return String(botFile.modType).toLowerCase();
+      if (botFile && botFile.gameJar) {
+        const fj = String(botFile.gameJar).toLowerCase();
+        if (fj.includes('chipmix')) return 'chipmix';
+        if (fj.includes('fish')) return 'fish';
+        if (fj.includes('upxu')) return 'upxu';
+      }
       if (account && account.modType) return String(account.modType).toLowerCase();
       if (account && account.gameJar) {
         const j = String(account.gameJar).toLowerCase();
@@ -478,7 +485,7 @@ class RmsWriter {
   /**
    * Writes Sell Ore (Jewel) Settings RMS (JewelSettings.rs & chip_JewelSettings.rs)
    */
-  static writeSellOreRms(account, sellOreSettings, fileId = 'file_1') {
+  static writeSellOreRms(account, sellOreSettings, fileId = 'file_1', botFile = null) {
     if (!sellOreSettings) return;
     try {
       const suiteDirs = this.getSuiteDirs(account, fileId);
@@ -492,7 +499,7 @@ class RmsWriter {
       const resetTimeOnKcx = sellOreSettings.resetTimeOnKcx ? 1 : 0;
       const resetTimeOnNhb = sellOreSettings.resetTimeOnNhb !== false ? 1 : 0;
 
-      const modType = this.getModType(account, fileId);
+      const modType = this.getModType(account, fileId, botFile);
 
       const payload = Buffer.alloc(20);
       let off = 0;
@@ -534,7 +541,7 @@ class RmsWriter {
   /**
    * Inspects and decodes raw binary RMS files on disk for a given account
    */
-  static inspectRms(account, fileId = 'file_1') {
+  static inspectRms(account, fileId = 'file_1', botFile = null) {
     const fId = account.fileId || fileId || 'file_1';
     const cleanUser = String(account.username || account.id).replace(/[^a-zA-Z0-9_-]/g, '_');
     const safeAppId = `avatar_${cleanUser}_${fId}`;
@@ -725,7 +732,7 @@ class RmsWriter {
 
     // 4. Decode Sell Ore Settings
     let sellOre = null;
-    const modType = this.getModType(account, fId);
+    const modType = this.getModType(account, fId, botFile);
     const oreRaw = parsePayload('JewelSettings.rs') || parsePayload('chip_JewelSettings.rs') || parsePayload('chipJewelSettings.rs');
     if (oreRaw) {
       try {

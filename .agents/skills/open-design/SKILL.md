@@ -27,6 +27,12 @@ This skill activates OpenDesign capabilities within Antigravity, turning user br
      + Standardized date and time formatting (`formatDateTime`, `formatDate`, `formatTime`, `formatRelativeTime`, `formatExpiration`).
      + Consistent voucher and discount labels (`formatVoucherDiscount`).
    - **Mobile UX First**: All data tables and modals must provide responsive card layouts on mobile viewports (< 768px), preventing clipped text or horizontal overflow.
+   - **Modern Mobile UI & Ergonomics Standards (Apple HIG + Material Design 3)**:
+     + **Touch Targets**: Interactive controls on mobile (`<= 768px`) MUST enforce a minimum `44px` hit target (`min-height: 44px`).
+     + **Thumb Zone & Bottom Navigation**: Mobile bottom navigation (`.mobile-bottom-nav` / `.mobile-nav-item`) keeps 3–5 top-level destinations with short concise labels + clear icons/account avatar, respecting `env(safe-area-inset-bottom)`. Keep mobile top header minimal (hide theme switcher and duplicate profile pills when already available in the Account/User tab).
+     + **Card-List Transformation & Anti-Overflow**: On `<= 768px`, desktop tables switch to vertical cards. Every dynamic value from BE (emails, UUIDs, orderCodes, descriptions, JSON payloads, audit diffs) MUST apply `min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word;`.
+     + **Portal Overlays Inside Modals**: Custom dropdown menus (`.custom-select-menu`) MUST render via `ReactDOM.createPortal(..., document.body)` with `position: fixed` and `z-index` above modals (`100050`) so `.modal-header`, `.modal-footer`, and scrolling `.modal-body` never clip them.
+     + **Mobile Log Viewer Standard**: Log rows MUST separate metadata (`timestamp + tag + username`) into a wrapping header group so the message body spans `100%` width below it on narrow/mobile screens without vertical character wrapping.
    - Never use bland default colors (use curated tokens like `--primary: #00e699`, `--bg-surface: #121824`).
    - Integrate with React JSX components in `public/src/components/` seamlessly.
    - Support dark mode by default with vibrant gaming / cyberpunk neon accents.

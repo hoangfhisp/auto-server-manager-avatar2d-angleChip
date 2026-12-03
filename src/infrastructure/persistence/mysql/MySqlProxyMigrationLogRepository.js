@@ -1,7 +1,7 @@
 const IProxyMigrationLogRepository = require('../../../domain/repositories/IProxyMigrationLogRepository');
 const ProxyMigrationLog = require('../../../domain/entities/ProxyMigrationLog');
-const { proxyMigrationLogs } = require('../../database/drizzleSchema');
-const { eq, and, like, gte, lte, desc, sql } = require('drizzle-orm');
+const { proxyMigrationLogs, accounts, proxies } = require('../../database/drizzleSchema');
+const { eq, and, like, gte, lte, desc, sql, inArray } = require('drizzle-orm');
 
 function parseUtc7DateBound(value, isEndOfDay = false) {
   if (!value) return null;
@@ -106,8 +106,47 @@ class MySqlProxyMigrationLogRepository extends IProxyMigrationLogRepository {
       .limit(l)
       .offset(offset);
 
+    const accountMap = new Map();
+    const proxyMap = new Map();
+    try {
+      const accountIds = [...new Set(rows.map((r) => r.accountId ?? r.account_id).filter(Boolean))];
+      const proxyIds = [...new Set(rows.flatMap((r) => [r.fromProxyId ?? r.from_proxy_id, r.toProxyId ?? r.to_proxy_id]).filter(Boolean))];
+      if (accountIds.length > 0) {
+        const accRows = await db.select({ id: accounts.id, username: accounts.username }).from(accounts).where(inArray(accounts.id, accountIds));
+        for (const a of accRows) accountMap.set(a.id, a.username);
+      }
+      if (proxyIds.length > 0) {
+        const pxRows = await db.select({ id: proxies.id, name: proxies.name, host: proxies.host, port: proxies.port }).from(proxies).where(inArray(proxies.id, proxyIds));
+        for (const px of pxRows) proxyMap.set(px.id, px);
+      }
+    } catch (_) {}
+
+    const formatServerName = (sid) => (Number(sid) === 1 ? 'Diệu Kỳ' : 'Hoàn Mỹ');
+    const formatProxyLabel = (pid) => {
+      if (!pid) return 'Direct IP / Chưa gán';
+      const px = proxyMap.get(pid);
+      if (!px) return pid;
+      return px.name ? `${px.name} (${px.host}:${px.port})` : `${px.host}:${px.port}`;
+    };
+
     return {
-      items: rows.map((r) => this._mapRowToEntity(r).toPublicJson()),
+      items: rows.map((r) => {
+        const pub = this._mapRowToEntity(r).toPublicJson();
+        const fromPx = pub.fromProxyId ? proxyMap.get(pub.fromProxyId) : null;
+        const toPx = pub.toProxyId ? proxyMap.get(pub.toProxyId) : null;
+        return {
+          ...pub,
+          accountUsername: accountMap.get(pub.accountId) || null,
+          fromProxyName: fromPx?.name || null,
+          fromProxyHost: fromPx ? `${fromPx.host}:${fromPx.port}` : null,
+          fromProxyLabel: formatProxyLabel(pub.fromProxyId),
+          toProxyName: toPx?.name || null,
+          toProxyHost: toPx ? `${toPx.host}:${toPx.port}` : null,
+          toProxyLabel: formatProxyLabel(pub.toProxyId),
+          fromServerName: formatServerName(pub.fromServerId),
+          toServerName: formatServerName(pub.toServerId)
+        };
+      }),
       total,
       page: p,
       limit: l

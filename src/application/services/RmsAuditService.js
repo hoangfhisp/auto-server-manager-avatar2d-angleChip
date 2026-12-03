@@ -23,12 +23,12 @@ class RmsAuditService {
     if (!fs.existsSync(this.logsDir)) {
       try {
         fs.mkdirSync(this.logsDir, { recursive: true });
-      } catch (e) {}
+      } catch (e) { }
     }
   }
 
-  auditAccount(account) {
-    const targetFileId = account?.fileId || 'file_1';
+  auditAccount(account, botFile = null) {
+    const targetFileId = account?.fileId || botFile?.id || 'file_1';
     if (!account) {
       return {
         accountId: null,
@@ -43,7 +43,7 @@ class RmsAuditService {
       };
     }
 
-    const rmsInfo = RmsWriter.inspectRms(account, targetFileId);
+    const rmsInfo = RmsWriter.inspectRms(account, targetFileId, botFile);
     if (!rmsInfo || !rmsInfo.exists) {
       return {
         accountId: account.id,
@@ -158,9 +158,12 @@ class RmsAuditService {
       fileId: targetFileId,
       timestamp: new Date().toISOString(),
       isConsistent: mismatches.length === 0,
+      isSynced: mismatches.length === 0,
       rmsExists: true,
       totalMismatches: mismatches.length,
+      mismatchCount: mismatches.length,
       mismatches,
+      decoded: rmsInfo.decoded || {},
       rawRms: rmsInfo
     };
 
@@ -175,8 +178,8 @@ class RmsAuditService {
     let accounts = Array.isArray(accountsInput)
       ? accountsInput
       : (this.accountRepo && typeof this.accountRepo.findAll === 'function'
-          ? await this.accountRepo.findAll()
-          : []);
+        ? await this.accountRepo.findAll()
+        : []);
 
     if (!Array.isArray(accounts)) accounts = [];
 
@@ -193,9 +196,20 @@ class RmsAuditService {
     let totalMismatches = 0;
     const inconsistentAccounts = [];
 
+    let fileMap = new Map();
+    if (this.fileRepo && typeof this.fileRepo.findAll === 'function') {
+      try {
+        const files = await this.fileRepo.findAll();
+        if (Array.isArray(files)) {
+          for (const f of files) fileMap.set(f.id, f);
+        }
+      } catch (_) { }
+    }
+
     for (const acc of activeAccounts) {
       try {
-        const res = this.auditAccount(acc);
+        const botFile = acc.fileId ? (fileMap.get(acc.fileId) || null) : null;
+        const res = this.auditAccount(acc, botFile);
         if (!res.rmsExists) {
           skippedNoRmsCount++;
           consistentCount++;
@@ -294,6 +308,129 @@ class RmsAuditService {
     } catch (e) {
       return false;
     }
+  }
+
+  randomTestAccount(account, rounds = 1, botFile = null) {
+    const targetFileId = account?.fileId || botFile?.id || 'file_1';
+    const totalRounds = Math.max(1, Math.min(10, parseInt(rounds, 10) || 1));
+
+    let lastReport = null;
+    let accumulatedMismatches = [];
+    let lastRandomValues = null;
+
+    for (let round = 1; round <= totalRounds; round++) {
+      const randomFarm = {
+        mode: Math.random() > 0.5 ? 1 : 0,
+        backupDishes: String(Math.floor(Math.random() * 50) + 1),
+        backupSeeds: String(Math.floor(Math.random() * 50) + 1),
+        replaceSeedThreshold: Math.floor(Math.random() * 10),
+        fish: Math.floor(Math.random() * 4),
+        animal: Math.floor(Math.random() * 4),
+        sellProducts: String(Math.floor(Math.random() * 50) + 1),
+        sellThreshold: Math.floor(Math.random() * 200) + 5,
+        sellQuantity: Math.floor(Math.random() * 80) + 10,
+        maxStarfruitLevel: Math.floor(Math.random() * 15) + 1,
+        dailyAttendance: Math.random() > 0.5,
+        upgradeStarfruit: Math.random() > 0.5,
+        harvestHearts: Math.random() > 0.5,
+        feedBaby: Math.random() > 0.5,
+        buyMilkWithGold: Math.random() > 0.5,
+        upgradeBaby: Math.random() > 0.5,
+        hatchDragon: Math.random() > 0.5,
+        trainDragon: Math.random() > 0.5,
+        deliverOrders: Math.random() > 0.5,
+        noBuyWithGold: Math.random() > 0.5
+      };
+
+      const randomDiamond = {
+        sellOreOnFull: Math.random() > 0.5,
+        autoDropKcx: Math.random() > 0.5,
+        autoDropNhb: Math.random() > 0.5,
+        autoFarm: Math.random() > 0.5,
+        farmIntervalMinutes: Math.floor(Math.random() * 90) + 10,
+        harvestOnTime: Math.random() > 0.5,
+        priorityOrder: Math.floor(Math.random() * 6) + 1
+      };
+
+      const randomSellOre = {
+        sellIntervalMinutes: Math.floor(Math.random() * 50) + 5,
+        delayMs: Math.floor(Math.random() * 400) + 50,
+        zoneFrom: Math.floor(Math.random() * 20) + 1,
+        zoneTo: Math.floor(Math.random() * 50) + 30,
+        resetTimeOnNhb: Math.random() > 0.5,
+        resetTimeOnKcx: Math.random() > 0.5,
+        dropNhbIfFailed: Math.random() > 0.5,
+        dropKcxIfFailed: Math.random() > 0.5
+      };
+
+      const randomFish = {
+        mapType: Math.floor(Math.random() * 3),
+        sellFishType: Math.floor(Math.random() * 3),
+        autoBuyTicket: Math.random() > 0.5,
+        sellKcx: Math.random() > 0.5,
+        excludeFish: String(Math.floor(Math.random() * 50) + 1),
+        rodType: Math.floor(Math.random() * 4),
+        backToFarm: Math.random() > 0.5,
+        farmIntervalMinutes: Math.floor(Math.random() * 60) + 10,
+        sellKcxThreshold: Math.floor(Math.random() * 20) + 1,
+        harvestOnTime: Math.random() > 0.5
+      };
+
+      RmsWriter.writeFarmRms(account, randomFarm, targetFileId);
+      RmsWriter.writeDiamondRms(account, randomDiamond, targetFileId);
+      RmsWriter.writeSellOreRms(account, randomSellOre, targetFileId, botFile);
+      RmsWriter.writeFishRms(account, randomFish, targetFileId);
+
+      const virtualAcc = {
+        ...account,
+        fileId: targetFileId,
+        farmSettings: randomFarm,
+        diamondSettings: randomDiamond,
+        sellOreSettings: randomSellOre,
+        fishSettings: randomFish
+      };
+
+      lastReport = this.auditAccount(virtualAcc, botFile);
+      lastRandomValues = { farm: randomFarm, diamond: randomDiamond, sellOre: randomSellOre, fish: randomFish };
+      if (lastReport.mismatches && lastReport.mismatches.length > 0) {
+        accumulatedMismatches = accumulatedMismatches.concat(
+          lastReport.mismatches.map((m) => ({ ...m, round }))
+        );
+      }
+    }
+
+    const isSynced = accumulatedMismatches.length === 0;
+    return {
+      success: true,
+      rounds: totalRounds,
+      isSynced,
+      isConsistent: isSynced,
+      totalMismatches: accumulatedMismatches.length,
+      mismatches: accumulatedMismatches,
+      randomValues: lastRandomValues,
+      decoded: lastReport?.decoded || {},
+      rawRms: lastReport?.rawRms || null,
+      message: isSynced
+        ? `Kiểm thử ngẫu nhiên ${totalRounds} vòng hoàn tất: 100% trường dữ liệu khớp chuẩn xác!`
+        : `Phát hiện ${accumulatedMismatches.length} sai lệch sau ${totalRounds} vòng kiểm thử ngẫu nhiên!`
+    };
+  }
+
+  restoreOriginalAccount(account, botFile = null) {
+    const targetFileId = account?.fileId || botFile?.id || 'file_1';
+
+    if (account.farmSettings) RmsWriter.writeFarmRms(account, account.farmSettings, targetFileId);
+    if (account.diamondSettings) RmsWriter.writeDiamondRms(account, account.diamondSettings, targetFileId);
+    if (account.fishSettings) RmsWriter.writeFishRms(account, account.fishSettings, targetFileId);
+    if (account.sellOreSettings) RmsWriter.writeSellOreRms(account, account.sellOreSettings, targetFileId, botFile);
+    RmsWriter.writeUpThueRms(account, { targetCoins: account.targetCoins, upDays: account.upDays }, targetFileId);
+
+    const report = this.auditAccount(account, botFile);
+    return {
+      success: true,
+      message: `Đã nạp lại thành công RMS gốc từ Cài Đặt Web cho nick [${account.username}]!`,
+      ...report
+    };
   }
 }
 

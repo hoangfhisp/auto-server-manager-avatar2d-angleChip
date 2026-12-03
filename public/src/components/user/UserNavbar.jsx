@@ -76,7 +76,7 @@ window.UserNavbar = function UserNavbar({
 
         {/* Theme Quick Switcher Button */}
         <button
-          className="btn btn-icon user-theme-toggle-btn"
+          className="btn btn-icon user-theme-toggle-btn mobile-hide-in-header"
           onClick={toggleTheme}
           title={theme === 'dark' ? 'Chuyển sang Chế độ Sáng' : 'Chuyển sang Chế độ Tối'}
         >
@@ -85,7 +85,7 @@ window.UserNavbar = function UserNavbar({
 
         {/* User Profile Badge (JWT Auth) */}
         {currentUser && (
-          <div className="navbar-user-profile" title={`Tài khoản: ${currentUser.email}`}>
+          <div className="navbar-user-profile mobile-hide-in-header" title={`Tài khoản: ${currentUser.email}`}>
             <div className="navbar-user-avatar">
               {(currentUser.email || 'U')[0].toUpperCase()}
             </div>

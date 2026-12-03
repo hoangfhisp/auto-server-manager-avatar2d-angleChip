@@ -150,18 +150,17 @@ window.SellOreSetupModal = function SellOreSetupModal({
               <strong>Sao Chép Cài Đặt Từ Nick Khác:</strong>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, justifyContent: 'flex-end', minWidth: '240px' }}>
-              <select
-                className="form-control"
-                style={{ padding: '4px 8px', fontSize: '0.82rem', height: '32px', flex: 1, maxWidth: '240px' }}
-                value={copyFromId}
-                onChange={(e) => setCopyFromId(e.target.value)}
-              >
-                {otherAccounts.map(a => (
-                  <option key={a.id} value={a.id}>
-                    {a.username} ({a.serverName || 'Hoàn Mỹ'})
-                  </option>
-                ))}
-              </select>
+              <div style={{ flex: 1, maxWidth: '240px' }}>
+                <window.CustomSelect
+                  compact={true}
+                  value={copyFromId}
+                  onChange={(val) => setCopyFromId(val)}
+                  options={otherAccounts.map(a => ({
+                    value: a.id,
+                    label: `${a.username} (${a.serverName || 'Hoàn Mỹ'})`
+                  }))}
+                />
+              </div>
               <button
                 type="button"
                 className="btn btn-sm btn-secondary"

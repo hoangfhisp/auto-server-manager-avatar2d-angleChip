@@ -288,11 +288,13 @@ function FileFormModal({
         <div className="form-group">
           <label>Tệp JAR Game Bản Chạy:</label>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <select className="form-control" value={gameJar} onChange={e => setGameJar(e.target.value)} style={{ flex: 1 }}>
-              {(availableJars || []).map(j => (
-                <option key={j} value={j}>{j}</option>
-              ))}
-            </select>
+            <div style={{ flex: 1 }}>
+              <window.CustomSelect
+                value={gameJar}
+                onChange={(val) => setGameJar(val)}
+                options={(availableJars || []).map(j => ({ value: j, label: j }))}
+              />
+            </div>
             <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer', margin: 0, whiteSpace: 'nowrap', gap: '6px' }}>
               <window.Icon name="upload" size={13} /> Tải .JAR
               <input type="file" accept=".jar" style={{ display: 'none' }} onChange={handleFileUpload} />

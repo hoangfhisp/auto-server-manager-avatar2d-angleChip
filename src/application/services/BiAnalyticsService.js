@@ -2,7 +2,7 @@ const config = require('../../../config');
 const { BadRequestException } = require('../../domain/errors');
 const { DateTimeUtil } = require('../../shared/utils/dateTime');
 
-const ALLOWED_GRANULARITIES = new Set(['day', 'week', 'month']);
+const ALLOWED_GRANULARITIES = new Set(['day', 'week', 'month', 'year']);
 
 /**
  * BiAnalyticsService (Application Layer)
@@ -46,7 +46,7 @@ class BiAnalyticsService {
     if (validateGranularity && query.granularity !== undefined) {
       const rawGran = String(query.granularity).trim().toLowerCase();
       if (!ALLOWED_GRANULARITIES.has(rawGran)) {
-        throw new BadRequestException('Tham số granularity chỉ chấp nhận: day, week, month!');
+        throw new BadRequestException('Tham số granularity chỉ chấp nhận: day, week, month, year!');
       }
       granularity = rawGran;
     }
@@ -78,8 +78,17 @@ class BiAnalyticsService {
     return this._cached(`bi:overview:${fromBound || 'all'}:${toBound || 'all'}`, forceRefresh, async () => {
       const result = await this.analyticsRepo.getOverview({ from: fromBound, to: toBound });
       const liveStatuses = this._safeProbe(() => this.multiBotManager?.getAllStatuses?.(), null);
-      if (result && Number(result.runningBots || 0) === 0 && Number(liveStatuses?.runningCount || 0) > 0) {
-        return { ...result, runningBots: Number(liveStatuses.runningCount) };
+      const liveRunning = Number(liveStatuses?.runningCount || 0);
+      if (result && liveRunning > 0) {
+        const runningBots = Number(result.runningBots || 0) === 0 ? liveRunning : Number(result.runningBots);
+        const activeRentals = Number(result.activeRentals || 0);
+        const runningRentals = Number(result.runningRentals || 0) === 0 ? Math.min(activeRentals, liveRunning) : Number(result.runningRentals);
+        return {
+          ...result,
+          runningBots,
+          runningRentals,
+          stoppedRentals: Math.max(0, activeRentals - runningRentals)
+        };
       }
       return result;
     });

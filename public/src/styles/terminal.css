@@ -160,10 +160,18 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 2px 6px;
+  padding: 4px 6px;
   border-radius: 4px;
   transition: background-color 0.1s ease;
   word-break: break-word;
+}
+
+.log-meta-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .log-item:hover {
@@ -311,6 +319,9 @@
 .log-msg {
   color: var(--text-secondary);
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* Harmonious Curated Semantic Log Colors (Porsche/Apple Spectrum) */
@@ -395,6 +406,23 @@
   .action-toolbar > .segmented-control .btn {
     flex: 1 1 0;
     justify-content: center;
+  }
+  .terminal-container {
+    padding: 10px 10px 44px;
+  }
+  .log-item {
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  }
+  .log-meta-group {
+    width: 100%;
+  }
+  .log-msg {
+    width: 100%;
+    font-size: 0.78rem;
+    line-height: 1.55;
   }
 }
 

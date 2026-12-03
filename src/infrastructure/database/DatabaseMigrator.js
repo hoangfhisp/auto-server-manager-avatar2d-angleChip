@@ -479,7 +479,9 @@ class DatabaseMigrator {
             12: 30
           },
           proxyStrategy: 'dynamic_best_fit',
-          serverBalanceStrategy: 'auto_balance'
+          serverBalanceStrategy: 'auto_balance',
+          cancellationFeePercent: 10,
+          minHoldHours: 24
         };
         await pool.query(
           `INSERT INTO system_settings (setting_key, setting_value, description) VALUES (?, ?, ?)`,

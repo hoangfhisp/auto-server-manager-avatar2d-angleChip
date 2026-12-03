@@ -1,15 +1,16 @@
 (() => {
   const { useState, useEffect, useCallback } = React;
   const { formatDateTime, formatNumber } = window.formatters;
+  const badges = window.adminBadges;
 
-  function AdminAuditLogsView({ onOpenExport }) {
+  function AdminAuditLogsView() {
     const table = window.useAdminTableState({
       action: 'ALL',
       targetType: 'ALL',
       from: '',
       to: '',
       limit: 25
-    });
+    }, 'audit-logs');
     const [expandedLogId, setExpandedLogId] = useState(null);
 
     const loadLogs = useCallback(async () => {
@@ -50,8 +51,6 @@
       loadLogs();
     }, [loadLogs]);
 
-    const totalPages = Math.max(1, Math.ceil((table.total || 0) / table.limit));
-
     return (
       <div className="admin-dashboard-shell">
         <div className="admin-panel-card">
@@ -63,7 +62,7 @@
               <div>
                 <h3 className="admin-section-title">Nhật Ký Kiểm Toán (Audit Logs)</h3>
                 <span className="admin-section-sub">
-                  Ghi nhận bất biến (Append-only) mọi thao tác quản trị và cấu hình • Tổng {formatNumber(table.total || 0)} bản ghi
+                  Ghi nhận bất biến mọi thao tác quản trị & cấu hình • Tổng {formatNumber(table.total || 0)} bản ghi
                 </span>
               </div>
             </div>
@@ -75,7 +74,7 @@
               table.setSearch(val);
               table.setPage(1);
             }}
-            searchPlaceholder="Tìm actor email, targetId, action..."
+            searchPlaceholder="Tìm email Admin, mã đối tượng, hành động..."
             showDateRange={true}
             fromDate={table.filters.from || ''}
             toDate={table.filters.to || ''}
@@ -89,23 +88,18 @@
                 onChange: (val) => table.setFilter('targetType', val),
                 options: [
                   { value: 'ALL', label: 'Tất Cả Đối Tượng' },
-                  { value: 'USER', label: 'USER' },
-                  { value: 'TRANSACTION', label: 'TRANSACTION' },
-                  { value: 'RENTAL', label: 'RENTAL' },
-                  { value: 'VOUCHER', label: 'VOUCHER' },
-                  { value: 'CONFIG', label: 'CONFIG' },
-                  { value: 'PROXY', label: 'PROXY' },
-                  { value: 'DATA_QUALITY', label: 'DATA_QUALITY' }
+                  { value: 'USER', label: 'Người dùng' },
+                  { value: 'TRANSACTION', label: 'Giao dịch' },
+                  { value: 'RENTAL', label: 'Slot thuê' },
+                  { value: 'VOUCHER', label: 'Mã giảm giá' },
+                  { value: 'SYSTEM_SETTING', label: 'Cài đặt hệ thống' },
+                  { value: 'PROXY', label: 'Proxy' },
+                  { value: 'SYSTEM', label: 'Hệ thống' }
                 ]
               }
             ]}
             onReset={table.resetFilters}
             onRefresh={table.triggerReload}
-            onExport={() => onOpenExport && onOpenExport('audit-logs', {
-              from: table.filters.from,
-              to: table.filters.to,
-              search: table.search
-            })}
             loading={table.loading}
           />
 
@@ -121,62 +115,60 @@
           {table.items.length === 0 && !table.loading ? (
             <div className="admin-empty-box">
               <window.Icon name="file-text" size={28} color="var(--text-tertiary)" />
-              <span>Chưa có bản ghi nhật ký nào khớp bộ lọc.</span>
+              <span>Chưa có bản ghi kiểm toán nào phù hợp.</span>
             </div>
           ) : (
             <>
-              {/* Desktop Table (#5) */}
-              <div className="admin-table-wrap">
+              <div className={`admin-table-wrap ${table.loading ? 'is-refreshing' : ''}`}>
                 <table className="admin-table">
                   <thead>
                     <tr>
-                      <th>Thời Gian</th>
-                      <th>Quản Trị Viên</th>
+                      <th>Người Thực Hiện</th>
                       <th>Hành Động</th>
                       <th>Đối Tượng</th>
                       <th>IP</th>
+                      <th>Thời Gian</th>
                       <th>Chi Tiết</th>
                     </tr>
                   </thead>
                   <tbody>
                     {table.items.map((log) => {
                       const isExpanded = expandedLogId === log.id;
+                      const actionLabel = badges ? badges.getAuditActionLabel(log.action) : log.action;
+                      const targetLabel = badges ? badges.getTargetTypeLabel(log.targetType) : log.targetType;
                       return (
                         <React.Fragment key={log.id}>
                           <tr>
-                            <td>{formatDateTime(log.createdAt)}</td>
                             <td>
-                              <span className="admin-cell-primary">{log.actorEmail || log.actorId || 'SYSTEM'}</span>
+                              <span className="admin-cell-primary">{log.actorEmail || log.actorId || 'Hệ thống'}</span>
                               <span className="admin-cell-sub">{log.actorRole || 'SYSTEM'}</span>
                             </td>
                             <td>
-                              <span className="admin-badge is-info">{log.action}</span>
+                              <span className="admin-badge is-info">{actionLabel}</span>
+                              <span className="admin-cell-sub">{log.action}</span>
                             </td>
                             <td>
-                              <span className="admin-cell-primary">{log.targetType || '—'}</span>
-                              {log.targetId && <span className="admin-cell-sub admin-cell-mono">{log.targetId}</span>}
+                              <span className="admin-cell-primary">{targetLabel}</span>
+                              <span className="admin-cell-sub">{log.targetId || '—'}</span>
                             </td>
-                            <td className="admin-cell-mono">{log.ipAddress || '—'}</td>
+                            <td>{log.ipAddress || '—'}</td>
+                            <td>{formatDateTime(log.createdAt)}</td>
                             <td>
                               <button
                                 type="button"
                                 className="btn btn-secondary btn-xs"
                                 onClick={() => setExpandedLogId(isExpanded ? null : log.id)}
                               >
-                                <window.Icon name={isExpanded ? 'chevronUp' : 'eye'} size={12} />
-                                <span>{isExpanded ? 'Ẩn JSON' : 'Xem Diff'}</span>
+                                <window.Icon name={isExpanded ? 'chevron-up' : 'chevron-down'} size={12} />
+                                <span>{isExpanded ? 'Ẩn' : 'Xem'}</span>
                               </button>
                             </td>
                           </tr>
                           {isExpanded && (
                             <tr>
-                              <td colSpan="6">
-                                <pre className="admin-json-pre">
-                                  {JSON.stringify({
-                                    beforeState: log.beforeState || null,
-                                    afterState: log.afterState || null,
-                                    metadata: log.metadata || null
-                                  }, null, 2)}
+                              <td colSpan={6}>
+                                <pre className="admin-json-preview">
+                                  {JSON.stringify(log.metadata || {}, null, 2)}
                                 </pre>
                               </td>
                             </tr>
@@ -188,46 +180,43 @@
                 </table>
               </div>
 
-              {/* Mobile Cards < 768px (#5) */}
               <div className="admin-mobile-list">
                 {table.items.map((log) => {
                   const isExpanded = expandedLogId === log.id;
+                  const actionLabel = badges ? badges.getAuditActionLabel(log.action) : log.action;
+                  const targetLabel = badges ? badges.getTargetTypeLabel(log.targetType) : log.targetType;
                   return (
-                    <div key={log.id} className="admin-mobile-card">
+                    <div key={`m-${log.id}`} className="admin-mobile-card">
                       <div className="admin-mobile-card-header">
                         <div>
-                          <div className="admin-cell-primary">{log.actorEmail || log.actorId || 'SYSTEM'}</div>
+                          <div className="admin-cell-primary">{log.actorEmail || log.actorId || 'Hệ thống'}</div>
                           <span className="admin-cell-sub">{formatDateTime(log.createdAt)}</span>
                         </div>
-                        <span className="admin-badge is-info">{log.action}</span>
+                        <span className="admin-badge is-info">{actionLabel}</span>
                       </div>
                       <div className="admin-mobile-card-row">
                         <span className="admin-mobile-card-label">Đối tượng</span>
-                        <span>{log.targetType || '—'} {log.targetId ? `(${log.targetId})` : ''}</span>
+                        <span>{targetLabel}: {log.targetId || '—'}</span>
                       </div>
                       <div className="admin-mobile-card-row">
-                        <span className="admin-mobile-card-label">Địa chỉ IP</span>
-                        <span className="admin-cell-mono">{log.ipAddress || '—'}</span>
+                        <span className="admin-mobile-card-label">IP</span>
+                        <span>{log.ipAddress || '—'}</span>
                       </div>
-                      {isExpanded && (
-                        <pre className="admin-json-pre">
-                          {JSON.stringify({
-                            beforeState: log.beforeState || null,
-                            afterState: log.afterState || null,
-                            metadata: log.metadata || null
-                          }, null, 2)}
-                        </pre>
-                      )}
                       <div className="admin-mobile-card-actions">
                         <button
                           type="button"
                           className="btn btn-secondary btn-xs"
                           onClick={() => setExpandedLogId(isExpanded ? null : log.id)}
                         >
-                          <window.Icon name={isExpanded ? 'chevronUp' : 'eye'} size={12} />
-                          <span>{isExpanded ? 'Ẩn Diff' : 'Xem Diff'}</span>
+                          <window.Icon name={isExpanded ? 'chevron-up' : 'chevron-down'} size={12} />
+                          <span>{isExpanded ? 'Ẩn chi tiết' : 'Xem chi tiết'}</span>
                         </button>
                       </div>
+                      {isExpanded && (
+                        <pre className="admin-json-preview">
+                          {JSON.stringify(log.metadata || {}, null, 2)}
+                        </pre>
+                      )}
                     </div>
                   );
                 })}
@@ -235,45 +224,18 @@
             </>
           )}
 
-          <div className="admin-pagination">
-            <span className="admin-pagination-info">
-              Trang {table.page} / {totalPages} • Tổng {formatNumber(table.total || 0)} bản ghi
-            </span>
-            <div className="admin-pagination-controls">
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                disabled={table.page <= 1}
-                onClick={() => table.setPage(1)}
-              >
-                <window.Icon name="chevrons-left" size={13} />
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                disabled={table.page <= 1}
-                onClick={() => table.setPage((p) => Math.max(1, p - 1))}
-              >
-                <window.Icon name="chevron-left" size={13} />
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                disabled={table.page >= totalPages}
-                onClick={() => table.setPage((p) => Math.min(totalPages, p + 1))}
-              >
-                <window.Icon name="chevron-right" size={13} />
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                disabled={table.page >= totalPages}
-                onClick={() => table.setPage(totalPages)}
-              >
-                <window.Icon name="chevrons-right" size={13} />
-              </button>
-            </div>
-          </div>
+          {window.AdminPagination && (
+            <window.AdminPagination
+              page={table.page}
+              limit={table.limit}
+              total={table.total || 0}
+              onPageChange={(nextPage) => table.setPage(nextPage)}
+              onLimitChange={(nextLimit) => {
+                table.setLimit(nextLimit);
+                table.setPage(1);
+              }}
+            />
+          )}
         </div>
       </div>
     );

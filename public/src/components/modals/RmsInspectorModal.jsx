@@ -170,9 +170,9 @@ window.RmsInspectorModal = function RmsInspectorModal({
 
   // Lựa chọn nguồn dữ liệu tùy theo đang xem Thật hay đang Test Ngẫu Nhiên
   const activeReport = testMode ? testData : audit;
-  const isAllSynced = activeReport?.isSynced;
+  const isAllSynced = activeReport?.isSynced ?? activeReport?.isConsistent ?? false;
   const mismatchList = activeReport?.mismatches || [];
-  const decoded = activeReport?.decoded || {};
+  const decoded = activeReport?.decoded || activeReport?.rawRms?.decoded || {};
 
   const webValuesSource = React.useMemo(() => {
     if (testMode && testData?.randomValues) {
@@ -191,8 +191,16 @@ window.RmsInspectorModal = function RmsInspectorModal({
     if (!activeReport) return [];
     const rows = [];
     const mismatchesMap = new Map();
+    const categoryAlias = {
+      'Farm': 'farm',
+      'Kim Cương': 'diamond',
+      'Bán Đá': 'sellOre',
+      'Câu Cá': 'fish',
+      'Up Thuê': 'upThue'
+    };
     mismatchList.forEach(m => {
-      mismatchesMap.set(`${m.category}_${m.field}`, m);
+      const normalizedCat = categoryAlias[m.category] || m.category;
+      mismatchesMap.set(`${normalizedCat}_${m.field}`, m);
     });
 
     const addRow = (category, field, label, webVal, rmsVal) => {
@@ -334,17 +342,19 @@ window.RmsInspectorModal = function RmsInspectorModal({
           <div className="rms-modal-footer-left">
             <div className="rms-rounds-picker">
               <span className="rms-test-label">Vòng:</span>
-              <select
-                className="form-control rms-rounds-select"
+              <window.CustomSelect
+                compact={true}
+                className="rms-rounds-select"
                 value={testRounds}
-                onChange={(e) => setTestRounds(Number(e.target.value))}
+                onChange={(val) => setTestRounds(Number(val))}
                 disabled={actionLoading}
-              >
-                <option value={1}>1 vòng</option>
-                <option value={3}>3 vòng</option>
-                <option value={5}>5 vòng</option>
-                <option value={10}>10 vòng</option>
-              </select>
+                options={[
+                  { value: 1, label: '1 vòng' },
+                  { value: 3, label: '3 vòng' },
+                  { value: 5, label: '5 vòng' },
+                  { value: 10, label: '10 vòng' }
+                ]}
+              />
             </div>
             <button
               type="button"

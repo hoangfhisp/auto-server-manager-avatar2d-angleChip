@@ -66,11 +66,150 @@ window.DashboardPage = function DashboardPage() {
     jreProgress
   } = window.useModals();
 
+  const parseDashboardUrlParams = React.useCallback((searchStr) => {
+    const sp = new URLSearchParams(searchStr || '');
+    const view = sp.get('view');
+    const sec = sp.get('section');
+    const sub = sp.get('sub');
+    const file = sp.get('file');
+    return {
+      view: ['management', 'admin', 'account'].includes(view) ? view : 'management',
+      section: ['overview', 'users', 'transactions', 'data-quality', 'audit-logs'].includes(sec) ? sec : 'overview',
+      sub: ['explorer', 'rentals', 'config', 'vouchers'].includes(sub) ? sub : 'explorer',
+      file: file || ''
+    };
+  }, []);
+
+  const initialUrlParams = React.useMemo(() => {
+    if (typeof window === 'undefined') return { view: 'management', section: 'overview', sub: 'explorer', file: '' };
+    return parseDashboardUrlParams(window.location.search);
+  }, [parseDashboardUrlParams]);
+
   const [renewAccount, setRenewAccount] = React.useState(null);
-  const [activeView, setActiveView] = React.useState('management'); // 'management' | 'admin' | 'account'
-  const [adminSection, setAdminSection] = React.useState('overview'); // 'overview' | 'users' | 'transactions' | 'data-quality' | 'audit-logs'
+  const [activeView, setActiveView] = React.useState(initialUrlParams.view);
+  const [adminSection, setAdminSection] = React.useState(initialUrlParams.section);
+  const [adminSubTab, setAdminSubTab] = React.useState(initialUrlParams.sub);
+  const [txUserFilter, setTxUserFilter] = React.useState(null);
   const [exportModalState, setExportModalState] = React.useState(null);
+  const [healthModalOpen, setHealthModalOpen] = React.useState(false);
+  const [healthData, setHealthData] = React.useState(null);
+  const [healthLoading, setHealthLoading] = React.useState(false);
+  const [healthAlertDismissed, setHealthAlertDismissed] = React.useState(false);
+  const urlFileRestoredRef = React.useRef(false);
+  const hasSyncedUrlRef = React.useRef(false);
+  const isHandlingPopStateRef = React.useRef(false);
   const [isMobile, setIsMobile] = React.useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 768 : false));
+
+  // Restore ?file=<fileId> once files load
+  React.useEffect(() => {
+    if (urlFileRestoredRef.current || !initialUrlParams.file || !Array.isArray(files) || files.length === 0) return;
+    const match = files.find((f) => f.id === initialUrlParams.file);
+    urlFileRestoredRef.current = true;
+    if (match && match.id !== activeFileId && handleSwitchFile) {
+      handleSwitchFile(match.id);
+    }
+  }, [files, activeFileId, handleSwitchFile, initialUrlParams.file]);
+
+  // Sync active view, bot file tab, admin section & sub-tab to URL query params (F5 + Back/Forward safe)
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || !window.history?.replaceState) return;
+    const currentSp = new URLSearchParams(window.location.search || '');
+    const sp = new URLSearchParams(window.location.search || '');
+    sp.set('view', activeView);
+    if (activeView === 'admin') {
+      sp.set('section', adminSection);
+      if (adminSection === 'transactions') sp.set('sub', adminSubTab);
+      else sp.delete('sub');
+    } else {
+      sp.delete('section');
+      sp.delete('sub');
+    }
+    if (activeView === 'management' && activeFileId) {
+      sp.set('file', activeFileId);
+    } else {
+      sp.delete('file');
+    }
+    const nextUrl = `${window.location.pathname}?${sp.toString()}${window.location.hash || ''}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash || ''}`;
+
+    if (isHandlingPopStateRef.current) {
+      isHandlingPopStateRef.current = false;
+      if (nextUrl !== currentUrl) {
+        window.history.replaceState(null, '', nextUrl);
+      }
+      return;
+    }
+
+    if (nextUrl === currentUrl) {
+      hasSyncedUrlRef.current = true;
+      return;
+    }
+
+    const isInitialFileHydration = activeView === 'management' && !currentSp.get('file') && Boolean(activeFileId) && (currentSp.get('view') || 'management') === 'management';
+    if (!hasSyncedUrlRef.current || isInitialFileHydration || !window.history.pushState) {
+      window.history.replaceState(null, '', nextUrl);
+      hasSyncedUrlRef.current = true;
+    } else {
+      window.history.pushState({ view: activeView, section: adminSection, sub: adminSubTab, file: activeView === 'management' ? activeFileId : '' }, '', nextUrl);
+    }
+  }, [activeView, adminSection, adminSubTab, activeFileId]);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onPopState = () => {
+      const parsed = parseDashboardUrlParams(window.location.search);
+      isHandlingPopStateRef.current = true;
+      setActiveView(parsed.view);
+      setAdminSection(parsed.section);
+      setAdminSubTab(parsed.sub);
+      if (parsed.view === 'management' && parsed.file && parsed.file !== activeFileId && handleSwitchFile) {
+        handleSwitchFile(parsed.file);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [parseDashboardUrlParams, activeFileId, handleSwitchFile]);
+
+  const lastHealthFetchRef = React.useRef(0);
+  const HEALTH_CACHE_TTL_MS = 60000;
+
+  const loadHealthStatus = React.useCallback(async (force = false) => {
+    if (!window.adminBiService?.getIntegrationsHealth) return;
+    if (!force && lastHealthFetchRef.current > 0 && (Date.now() - lastHealthFetchRef.current < HEALTH_CACHE_TTL_MS)) {
+      return;
+    }
+    setHealthLoading(true);
+    const res = await window.adminBiService.getIntegrationsHealth();
+    if (res && res.success) {
+      setHealthData(res.data || res);
+      lastHealthFetchRef.current = Date.now();
+    }
+    setHealthLoading(false);
+  }, []);
+
+  React.useEffect(() => {
+    if (activeView === 'admin') {
+      loadHealthStatus(false);
+    }
+  }, [activeView, loadHealthStatus]);
+
+  const healthIssues = React.useMemo(() => {
+    if (!healthData) return [];
+    const keys = [
+      { k: 'mysql', name: 'MySQL Database' },
+      { k: 'payos', name: 'Cổng PayOS' },
+      { k: 'proxyVn', name: 'Proxy.vn API' },
+      { k: 'smtp', name: 'Email SMTP' },
+      { k: 'sse', name: 'SSE Realtime Bus' },
+      { k: 'botEngine', name: 'Java Bot Engine' }
+    ];
+    return keys.filter(({ k }) => {
+      const p = healthData[k];
+      if (!p) return false;
+      const st = String(p.status || '').toUpperCase();
+      return st === 'DOWN' || st === 'ERROR' || st === 'DEGRADED';
+    });
+  }, [healthData]);
 
   React.useEffect(() => {
     const handleResize = () => {
@@ -85,9 +224,9 @@ window.DashboardPage = function DashboardPage() {
   }, []);
 
   const ADMIN_MOBILE_TABS = React.useMemo(() => [
-    { id: 'management', label: 'Quản Lý Bot', icon: 'bot', size: 20 },
-    { id: 'admin', label: 'Admin Dashboard', icon: 'bar-chart-2', size: 20 },
-    { id: 'account', label: 'Tài Khoản', icon: 'user', size: 20 }
+    { id: 'management', label: 'Bot', icon: 'bot', size: 19 },
+    { id: 'admin', label: 'Admin', icon: 'bar-chart-2', size: 19 },
+    { id: 'account', label: 'Tài Khoản', icon: 'user', size: 19 }
   ], []);
 
   const handleOpenExport = React.useCallback((dataset = 'transactions', filters = {}) => {
@@ -215,8 +354,10 @@ window.DashboardPage = function DashboardPage() {
             <window.AdminNavigationBar
               activeSection={adminSection}
               onSelectSection={setAdminSection}
-              onBackToBots={() => setActiveView('management')}
               onOpenExport={() => handleOpenExport('transactions', {})}
+              onOpenHealth={() => setHealthModalOpen(true)}
+              healthHasAlert={healthIssues.length > 0}
+              healthIssueCount={healthIssues.length}
             />
           )}
 
@@ -224,25 +365,89 @@ window.DashboardPage = function DashboardPage() {
             <window.AdminMobileDrawer
               activeSection={adminSection}
               onSelectSection={setAdminSection}
-              onBackToBots={() => setActiveView('management')}
               onOpenExport={() => handleOpenExport('transactions', {})}
+              onOpenHealth={() => setHealthModalOpen(true)}
+              healthHasAlert={healthIssues.length > 0}
             />
           )}
 
+          {healthIssues.length > 0 && !healthAlertDismissed && (
+            <div className="admin-inline-alert is-error">
+              <span className="admin-inline-alert-body">
+                <window.Icon name="alert-triangle" size={16} />
+                <span>
+                  Cảnh báo sức khỏe hệ thống: <strong>{healthIssues.map((i) => i.name).join(', ')}</strong> đang gặp sự cố.
+                </span>
+              </span>
+              <div className="admin-toolbar-cluster">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  onClick={() => setHealthModalOpen(true)}
+                >
+                  Xem chi tiết
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  onClick={() => setHealthAlertDismissed(true)}
+                >
+                  Ẩn
+                </button>
+              </div>
+            </div>
+          )}
+
           {adminSection === 'overview' && window.AdminOverviewView && (
-            <window.AdminOverviewView onOpenExport={handleOpenExport} />
+            <window.AdminOverviewView />
           )}
           {adminSection === 'users' && window.AdminUsersView && (
-            <window.AdminUsersView onOpenExport={handleOpenExport} />
+            <window.AdminUsersView
+              onNavigateToTransactions={({ userId, userEmail, subTab }) => {
+                setTxUserFilter({ userId, userEmail });
+                setAdminSubTab(subTab || 'explorer');
+                setAdminSection('transactions');
+              }}
+            />
           )}
           {adminSection === 'transactions' && window.AdminTransactionsView && (
-            <window.AdminTransactionsView onOpenExport={handleOpenExport} />
+            <window.AdminTransactionsView
+              initialSubTab={adminSubTab}
+              onSubTabChange={setAdminSubTab}
+              initialUserFilter={txUserFilter}
+              onClearInitialUserFilter={() => setTxUserFilter(null)}
+            />
           )}
           {adminSection === 'data-quality' && window.AdminDataQualityView && (
-            <window.AdminDataQualityView onOpenExport={handleOpenExport} />
+            <window.AdminDataQualityView />
           )}
           {adminSection === 'audit-logs' && window.AdminAuditLogsView && (
-            <window.AdminAuditLogsView onOpenExport={handleOpenExport} />
+            <window.AdminAuditLogsView />
+          )}
+
+          {healthModalOpen && window.IntegrationHealthPanel && (
+            <window.ModalBase
+              title="Sức Khỏe Tích Hợp Hệ Thống"
+              subtitle="Theo dõi kết nối MySQL, PayOS, Proxy.vn, SMTP, SSE và Java Bot Engine"
+              icon="activity"
+              iconColor="var(--apple-green)"
+              size="lg"
+              zIndex={10025}
+              onClose={() => setHealthModalOpen(false)}
+              footer={
+                <div className="admin-modal-footer">
+                  <button type="button" className="btn btn-secondary" onClick={() => setHealthModalOpen(false)}>
+                    Đóng
+                  </button>
+                </div>
+              }
+            >
+              <window.IntegrationHealthPanel
+                health={healthData}
+                loading={healthLoading}
+                onRefresh={() => loadHealthStatus(true)}
+              />
+            </window.ModalBase>
           )}
         </main>
       )}
@@ -732,6 +937,7 @@ window.DashboardPage = function DashboardPage() {
           activeTab={activeView}
           onSelectTab={(tabId) => setActiveView(tabId)}
           customTabs={ADMIN_MOBILE_TABS}
+          currentUserEmail={currentUser?.email || ''}
         />
       )}
 

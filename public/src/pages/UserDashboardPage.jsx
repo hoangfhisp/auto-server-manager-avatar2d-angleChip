@@ -63,8 +63,19 @@ window.UserDashboardPage = function UserDashboardPage() {
       const url = new URL(window.location.href);
       url.searchParams.set('tab', newTab);
       url.hash = '';
-      window.history.replaceState({}, '', url.toString());
+      if (url.toString() !== window.location.href && window.history?.pushState) {
+        window.history.pushState({ tab: newTab }, '', url.toString());
+      }
     } catch (e) {}
+  }, []);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onPopState = () => {
+      setActiveTab(getInitialTab());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
   // Tự động chuyển về tab Quản lý nếu người dùng resize từ màn hình điện thoại sang máy tính
@@ -945,6 +956,7 @@ window.UserDashboardPage = function UserDashboardPage() {
         <window.MobileBottomNav
           activeTab={activeTab}
           onSelectTab={handleSelectTab}
+          currentUserEmail={currentUser?.email || ''}
         />
       )}
     </div>

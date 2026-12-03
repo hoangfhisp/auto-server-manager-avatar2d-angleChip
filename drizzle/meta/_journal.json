@@ -1,1 +1,13 @@
-{"version":"7","dialect":"mysql","entries":[]}
+{
+  "version": "7",
+  "dialect": "mysql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "5",
+      "when": 1796310919739,
+      "tag": "0000_first_black_crow",
+      "breakpoints": true
+    }
+  ]
+}

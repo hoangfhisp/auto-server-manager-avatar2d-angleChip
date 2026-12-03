@@ -1,4 +1,5 @@
 const Transaction = require('../../../domain/entities/Transaction');
+const RentalRefundCalculator = require('../../../domain/services/RentalRefundCalculator');
 const { BadRequestException, NotFoundException, ForbiddenException } = require('../../../domain/errors');
 const RmsWriter = require('../../../infrastructure/storage/RmsWriter');
 const AsyncMutex = require('../../../shared/utils/AsyncMutex');
@@ -54,17 +55,6 @@ class CancelSlotUseCase {
       let cancelFeePercent = 10; // Phí hủy slot mặc định 10%
       if (this.settingRepo) {
         try {
-          const rules = await this.settingRepo.get('rental_allocation_rules');
-          if (rules) {
-            if (rules.cancellationFeePercent !== undefined && rules.cancellationFeePercent !== null && rules.cancellationFeePercent !== '' && typeof rules.cancellationFeePercent !== 'boolean') {
-              const f = Number(rules.cancellationFeePercent);
-              if (Number.isFinite(f) && f >= 0 && f <= 100) cancelFeePercent = f;
-            }
-            if (rules.minHoldHours !== undefined && rules.minHoldHours !== null && rules.minHoldHours !== '' && typeof rules.minHoldHours !== 'boolean') {
-              const m = Number(rules.minHoldHours);
-              if (Number.isFinite(m) && m >= 0) minHoldHours = m;
-            }
-          }
           const feeCfg = await this.settingRepo.get('rental_cancel_fee_percent');
           if (feeCfg !== null && feeCfg !== undefined && feeCfg !== '' && typeof feeCfg !== 'boolean') {
             const f = Number(feeCfg);
@@ -74,6 +64,20 @@ class CancelSlotUseCase {
           if (minHoldCfg !== null && minHoldCfg !== undefined && minHoldCfg !== '' && typeof minHoldCfg !== 'boolean') {
             const m = Number(minHoldCfg);
             if (Number.isFinite(m) && m >= 0) minHoldHours = m;
+          }
+          let rules = await this.settingRepo.get('rental_allocation_rules');
+          if (typeof rules === 'string') {
+            try { rules = JSON.parse(rules); } catch (_) { rules = null; }
+          }
+          if (rules) {
+            if (rules.cancellationFeePercent !== undefined && rules.cancellationFeePercent !== null && rules.cancellationFeePercent !== '' && typeof rules.cancellationFeePercent !== 'boolean') {
+              const f = Number(rules.cancellationFeePercent);
+              if (Number.isFinite(f) && f >= 0 && f <= 100) cancelFeePercent = f;
+            }
+            if (rules.minHoldHours !== undefined && rules.minHoldHours !== null && rules.minHoldHours !== '' && typeof rules.minHoldHours !== 'boolean') {
+              const m = Number(rules.minHoldHours);
+              if (Number.isFinite(m) && m >= 0) minHoldHours = m;
+            }
           }
         } catch (e) {}
       }
@@ -95,63 +99,63 @@ class CancelSlotUseCase {
         }
       }
 
-      // 2. TÍNH TIỀN HOÀN: Làm tròn theo giây để tránh lệch 1đ do chênh lệch mili-giây
-      const remainingSeconds = Math.round(remainingMs / 1000);
-      const totalMonthSeconds = 30 * 86400;
+      // 2. TÍNH TIỀN HOÀN: Dùng chung RentalRefundCalculator để đồng bộ 100% giữa User và Admin
       const effectivePrice = account.effectivePriceMonth ?? 50000;
-      const grossRefund = remainingSeconds > 0
-        ? Math.floor((remainingSeconds / totalMonthSeconds) * effectivePrice)
-        : 0;
-      const cancelFee = Math.floor((grossRefund * cancelFeePercent) / 100);
-      const refundAmount = Math.max(0, grossRefund - cancelFee);
-
-      const remainingDays = Math.floor(remainingMs / 86400000);
-      const remainingHours = Math.floor((remainingMs % 86400000) / 3600000);
-      const durationStr = remainingDays > 0 ? `${remainingDays} ngày ${remainingHours} giờ` : `${remainingHours} giờ`;
-
-      // 3. CHUẨN BỊ ENTITIES & GIAO DỊCH DATABASE ATOMIC
-      const user = await this.userRepo.findById(account.userId || userId);
-      if (!user) {
-        throw new BadRequestException('Tài khoản người dùng không tồn tại để hoàn tiền!');
-      }
-
-      const balanceBefore = user.balance;
-      const balanceAfter = balanceBefore + refundAmount;
-
-      const tx = new Transaction({
-        userId: user.id,
-        type: 'REFUND',
-        amount: refundAmount,
-        balanceBefore,
-        balanceAfter,
-        description: cancelFeePercent > 0
-          ? `Hoàn tiền hủy Slot bot [${account.username || account.id}] (Còn ${durationStr}, đơn giá ${effectivePrice.toLocaleString('vi-VN')}đ/tháng, trừ ${cancelFeePercent}% phí hủy: ${cancelFee.toLocaleString('vi-VN')}đ)`
-          : `Hoàn tiền hủy Slot bot [${account.username || account.id}] (Còn ${durationStr}, đơn giá ${effectivePrice.toLocaleString('vi-VN')}đ/tháng)`,
-        status: 'SUCCESS'
+      const refundPreview = RentalRefundCalculator.calculateRefundPreview({
+        effectivePriceMonth: effectivePrice,
+        rentalExpiresAt: account.rentalExpiresAt,
+        cancelFeePercent,
+        now
       });
+      const grossRefund = refundPreview.grossRefund;
+      const cancelFee = refundPreview.cancelFee;
+      const refundAmount = refundPreview.refundAmount;
+      const durationStr = refundPreview.remainingDurationStr;
 
-      // Đánh dấu slot đã xóa và giải phóng ghế proxy
+      // 3. ĐÁNH DẤU SLOT ĐÃ XÓA & GIẢI PHÓNG PROXY
       // QUAN TRỌNG: Đã hoàn tiền cho toàn bộ thời gian còn lại nên thời hạn thuê phải kết thúc ngay tại thời điểm now
       account.deletedAt = new Date(now);
       account.rentalExpiresAt = new Date(now);
       account.proxyId = null;
 
-      // 4. DATABASE TRANSACTION: Thực thi trọn gói tất cả các thao tác DB
-      if (this.transactionManager) {
-        await this.transactionManager.withTransaction(async (conn) => {
-          await this.accountRepo.save(account, conn);
-          if (refundAmount > 0) {
-            await this.userRepo.updateBalance(user.id, refundAmount, conn);
-            await this.transactionRepo.save(tx, conn);
-          }
-        });
-      } else {
-        await this.accountRepo.save(account);
-        if (refundAmount > 0) {
-          await this.userRepo.updateBalance(user.id, refundAmount);
-          await this.transactionRepo.save(tx);
+      // 4. DATABASE TRANSACTION: Khóa row user (findByIdForUpdate) và thực thi trọn gói atomic
+      const targetUserId = account.userId || userId;
+      const runTxWork = async (conn) => {
+        const user = typeof this.userRepo.findByIdForUpdate === 'function'
+          ? await this.userRepo.findByIdForUpdate(targetUserId, conn)
+          : await this.userRepo.findById(targetUserId, conn);
+        if (!user) {
+          throw new BadRequestException('Tài khoản người dùng không tồn tại để hoàn tiền!');
         }
-      }
+
+        const balanceBefore = Number(user.balance || 0);
+        const balanceAfter = balanceBefore + refundAmount;
+        let tx = null;
+
+        await this.accountRepo.save(account, conn);
+        if (refundAmount > 0) {
+          tx = new Transaction({
+            userId: user.id,
+            accountId: account.id,
+            type: 'REFUND',
+            amount: refundAmount,
+            balanceBefore,
+            balanceAfter,
+            description: cancelFeePercent > 0
+              ? `Hoàn tiền hủy Slot bot [${account.username || account.id}] (Còn ${durationStr}, đơn giá ${effectivePrice.toLocaleString('vi-VN')}đ/tháng, trừ ${cancelFeePercent}% phí hủy: ${cancelFee.toLocaleString('vi-VN')}đ)`
+              : `Hoàn tiền hủy Slot bot [${account.username || account.id}] (Còn ${durationStr}, đơn giá ${effectivePrice.toLocaleString('vi-VN')}đ/tháng)`,
+            status: 'SUCCESS'
+          });
+          await this.userRepo.updateBalance(user.id, refundAmount, conn);
+          await this.transactionRepo.save(tx, conn);
+        }
+
+        return { user, balanceAfter };
+      };
+
+      const { user, balanceAfter } = this.transactionManager
+        ? await this.transactionManager.withTransaction(runTxWork)
+        : await runTxWork(null);
 
       console.log(`💰 [CancelSlotUseCase] DB transaction hoàn tất! Đã hoàn ${refundAmount.toLocaleString('vi-VN')}đ vào ví cho user [${user.id}]. Số dư mới: ${balanceAfter.toLocaleString('vi-VN')}đ.`);
 

@@ -1,31 +1,6 @@
 const { BadRequestException } = require('../../../domain/errors');
 const { DateTimeUtil } = require('../../../shared/utils/dateTime');
-
-const DATASET_COLUMNS = {
-  transactions: [
-    'id', 'userId', 'accountId', 'actorId', 'orderCode', 'type',
-    'amount', 'cashAmount', 'bonusAmount', 'balanceBefore', 'balanceAfter',
-    'voucherCode', 'status', 'description', 'createdAt'
-  ],
-  users: [
-    'id', 'email', 'phone', 'role', 'status', 'balance', 'lastLoginAt', 'createdAt'
-  ],
-  rentals: [
-    'id', 'userId', 'username', 'serverId', 'serverName', 'fileId',
-    'proxyId', 'rentalPlan', 'effectivePriceMonth', 'rentalExpiresAt', 'deletedAt', 'createdAt'
-  ],
-  'audit-logs': [
-    'id', 'actorId', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'ipAddress', 'createdAt'
-  ],
-  'proxy-migration-logs': [
-    'id', 'accountId', 'fromProxyId', 'toProxyId', 'fromServerId', 'toServerId', 'isEmergency', 'reason', 'createdAt'
-  ],
-  revenue: [
-    'bucket', 'topupCash', 'topupBonus', 'rental', 'renewal', 'refund', 'adminCredit', 'adminDebit', 'netRevenue'
-  ]
-};
-
-const VALID_DATASETS = new Set(Object.keys(DATASET_COLUMNS));
+const ExportDatasetEnricher = require('../../services/ExportDatasetEnricher');
 
 /**
  * ExportReportUseCase (Application Layer)
@@ -55,8 +30,8 @@ class ExportReportUseCase {
 
   async prepareExport({ dataset, format = 'csv', from, to, type, search, granularity = 'day' } = {}) {
     const cleanDataset = String(dataset || '').trim().toLowerCase();
-    if (!VALID_DATASETS.has(cleanDataset)) {
-      throw new BadRequestException(`Dataset không hợp lệ: "${dataset}". Chấp nhận: ${Array.from(VALID_DATASETS).join(', ')}`);
+    if (!ExportDatasetEnricher.hasDataset(cleanDataset)) {
+      throw new BadRequestException(`Dataset không hợp lệ: "${dataset}". Chấp nhận: ${ExportDatasetEnricher.listDatasets().join(', ')}`);
     }
 
     const cleanFormat = String(format || 'csv').trim().toLowerCase();
@@ -72,8 +47,8 @@ class ExportReportUseCase {
     }
 
     const cleanGranularity = granularity === undefined ? 'day' : String(granularity).trim().toLowerCase();
-    if (cleanDataset === 'revenue' && !['day', 'week', 'month'].includes(cleanGranularity)) {
-      throw new BadRequestException('Tham số granularity chỉ chấp nhận: day, week, month!');
+    if (cleanDataset === 'revenue' && !['day', 'week', 'month', 'year'].includes(cleanGranularity)) {
+      throw new BadRequestException('Tham số granularity chỉ chấp nhận: day, week, month, year!');
     }
 
     const filters = {
@@ -81,18 +56,21 @@ class ExportReportUseCase {
       to: range.toParam || undefined,
       type: type ? String(type).trim() : undefined,
       search: search ? String(search).trim() : undefined,
-      granularity: ['day', 'week', 'month'].includes(cleanGranularity) ? cleanGranularity : 'day'
+      granularity: ['day', 'week', 'month', 'year'].includes(cleanGranularity) ? cleanGranularity : 'day'
     };
 
-    const rows = await this._loadRows(cleanDataset, filters);
-    const columns = DATASET_COLUMNS[cleanDataset];
+    const rawRows = await this._loadRows(cleanDataset, filters);
+    const rows = await ExportDatasetEnricher.enrichRows(cleanDataset, rawRows, {
+      userRepo: this.userRepo,
+      accountRepo: this.accountRepo
+    });
+    const columns = ExportDatasetEnricher.getColumns(cleanDataset);
     const dateStamp = DateTimeUtil.toUtc7DayKey(new Date());
-    const filename = `${cleanDataset}-${dateStamp}.csv`;
 
     return {
       dataset: cleanDataset,
       format: cleanFormat,
-      filename,
+      filename: `${cleanDataset}-${dateStamp}.csv`,
       columns,
       stream: this.csvFormatter.createStream(columns, rows)
     };
@@ -101,9 +79,7 @@ class ExportReportUseCase {
   async _loadRows(dataset, filters) {
     if (typeof this.analyticsRepo?.getExportRows === 'function') {
       const repoRows = await this.analyticsRepo.getExportRows(dataset, filters);
-      if (Array.isArray(repoRows)) {
-        return repoRows;
-      }
+      if (Array.isArray(repoRows)) return repoRows;
     }
 
     if (dataset === 'revenue') {

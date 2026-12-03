@@ -1,4 +1,6 @@
 const Transaction = require('../../../domain/entities/Transaction');
+const RentalRefundCalculator = require('../../../domain/services/RentalRefundCalculator');
+const AdminRentalBillingHelper = require('../../services/AdminRentalBillingHelper');
 const { BadRequestException, NotFoundException } = require('../../../domain/errors');
 const RmsWriter = require('../../../infrastructure/storage/RmsWriter');
 
@@ -49,7 +51,36 @@ class AdminRentalManagementUseCase {
     return { items: items.slice((p - 1) * l, p * l), total: items.length, page: p, limit: l };
   }
 
-  async extendRental({ accountId, days, reason = '', actor = null }) {
+  async _getCancellationFeePercent() {
+    let feePct = 10;
+    try {
+      const feeCfg = this.settingRepo ? await this.settingRepo.get('rental_cancel_fee_percent') : null;
+      if (feeCfg !== null && feeCfg !== undefined && feeCfg !== '' && typeof feeCfg !== 'boolean') {
+        const p = Number(feeCfg);
+        if (Number.isFinite(p) && p >= 0 && p <= 100) feePct = p;
+      }
+      let rules = this.settingRepo ? await this.settingRepo.get('rental_allocation_rules') : null;
+      if (typeof rules === 'string') { try { rules = JSON.parse(rules); } catch (_) { rules = null; } }
+      if (rules?.cancellationFeePercent !== undefined && rules?.cancellationFeePercent !== null && rules?.cancellationFeePercent !== '') {
+        const p = Number(rules.cancellationFeePercent);
+        if (Number.isFinite(p) && p >= 0 && p <= 100) feePct = p;
+      }
+    } catch (_) {}
+    return feePct;
+  }
+
+  async getCancelPreview({ accountId } = {}) {
+    const account = await this.accountRepo.findById(accountId);
+    if (!account || account.deletedAt) throw new NotFoundException(`Không tìm thấy tài khoản thuê [${accountId}]!`);
+    const [cancelFeePercent, pricing] = await Promise.all([
+      this._getCancellationFeePercent(),
+      AdminRentalBillingHelper.resolvePricingContext(this.settingRepo, account)
+    ]);
+    const preview = RentalRefundCalculator.calculateRefundPreview({ effectivePriceMonth: account.effectivePriceMonth ?? 50000, rentalExpiresAt: account.rentalExpiresAt, cancelFeePercent, now: Date.now() });
+    return { accountId: account.id, username: account.username, rentalPlan: account.rentalPlan, planBasePrice: pricing.planBasePrice, durationDiscounts: pricing.durationDiscounts, ...preview };
+  }
+
+  async extendRental({ accountId, days, reason = '', billingMode = 'FREE', discountPercent = 0, applyDurationDiscount = true, deductUserWallet = false, actor = null }) {
     const numDays = Number(days);
     if (!Number.isFinite(numDays) || numDays <= 0) throw new BadRequestException('Số ngày gia hạn phải là số dương lớn hơn 0!');
     const cleanReason = String(reason || '').trim();
@@ -58,18 +89,26 @@ class AdminRentalManagementUseCase {
     const account = await this.accountRepo.findById(accountId);
     if (!account || account.deletedAt) throw new NotFoundException(`Không tìm thấy tài khoản thuê [${accountId}]!`);
 
-    const now = Date.now();
     const beforeExpiry = account.rentalExpiresAt ? new Date(account.rentalExpiresAt).toISOString() : null;
-    const baseMs = account.rentalExpiresAt ? Math.max(now, new Date(account.rentalExpiresAt).getTime()) : now;
-    account.rentalExpiresAt = new Date(baseMs + numDays * 86400 * 1000);
-    account.updatedAt = new Date(now);
-    await this.accountRepo.save(account);
+    const ext = await AdminRentalBillingHelper.executeExtend({
+      account, days: numDays, reason: cleanReason, billingMode, discountPercent, applyDurationDiscount, deductUserWallet, actor,
+      deps: { accountRepo: this.accountRepo, userRepo: this.userRepo, transactionRepo: this.transactionRepo, settingRepo: this.settingRepo, transactionManager: this.transactionManager, sseEventBus: this.sseEventBus }
+    });
 
-    await this._writeAudit(actor, 'RENTAL_EXTENDED', accountId, { rentalExpiresAt: beforeExpiry }, { rentalExpiresAt: account.rentalExpiresAt.toISOString() }, { days: numDays, reason: cleanReason });
-    return { account: typeof account.toPublicJson === 'function' ? account.toPublicJson() : account };
+    await this._writeAudit(
+      actor, 'RENTAL_EXTENDED', accountId,
+      { rentalExpiresAt: beforeExpiry, effectivePriceMonth: ext.beforeEffectivePrice },
+      { rentalExpiresAt: account.rentalExpiresAt.toISOString(), effectivePriceMonth: ext.afterEffectivePrice },
+      { days: numDays, billingMode: ext.cleanMode, durationDiscountPercent: ext.tierDiscountPct, discountPercent: ext.cleanDiscountPct, chargedAmount: ext.chargedAmount, deductUserWallet: Boolean(deductUserWallet), reason: cleanReason }
+    );
+    return {
+      account: typeof account.toPublicJson === 'function' ? account.toPublicJson() : account,
+      chargedAmount: ext.chargedAmount, billingMode: ext.cleanMode, durationDiscountPercent: ext.tierDiscountPct, effectivePriceMonth: ext.afterEffectivePrice,
+      transaction: ext.tx ? ext.tx.toPublicJson() : null, topupTransaction: ext.topupTx ? ext.topupTx.toPublicJson() : null
+    };
   }
 
-  async forceCancelRental({ accountId, refundAmount, mode, refundMode, applyCancellationFee = false, reason = '', actor = null }) {
+  async forceCancelRental({ accountId, refundAmount, mode, refundMode, applyCancellationFee = true, reason = '', actor = null }) {
     const cleanReason = String(reason || '').trim();
     if (!cleanReason) throw new BadRequestException('Vui lòng nhập lý do hủy thuê!');
 
@@ -111,16 +150,16 @@ class AdminRentalManagementUseCase {
     const txRes = this.transactionManager ? await this.transactionManager.withTransaction(runWork) : await runWork(null);
 
     if (this.multiBotManager?.stopAccount) {
-      try { await this.multiBotManager.stopAccount(account.id); } catch (e) {}
+      try { await this.multiBotManager.stopAccount(account.id); } catch (_) {}
     }
     if (account.username && account.username.trim()) {
-      try { RmsWriter.cleanAccountRmsDirs(account, await this.accountRepo.findAll()); } catch (e) {}
+      try { RmsWriter.cleanAccountRmsDirs(account, await this.accountRepo.findAll()); } catch (_) {}
     }
     if (this.sseEventBus) {
       try {
         if (txRes.refundTx && txRes.balanceAfter !== null) this.sseEventBus.broadcast('balance-updated', { userId: account.userId, newBalance: txRes.balanceAfter });
         this.sseEventBus.broadcast('bot-status-changed', { accountId: account.id, userId: account.userId || null, status: 'STOPPED' });
-      } catch (e) {}
+      } catch (_) {}
     }
 
     await this._writeAudit(actor, 'RENTAL_FORCE_CANCELLED', accountId, beforeState, { deletedAt: account.deletedAt.toISOString(), rentalExpiresAt: account.rentalExpiresAt.toISOString(), proxyId: null }, {
@@ -136,40 +175,31 @@ class AdminRentalManagementUseCase {
         throw new BadRequestException('Số tiền hoàn phải là số không âm hợp lệ!');
       }
       const parsed = Number(refundAmount);
-      if (!Number.isFinite(parsed) || parsed < 0) {
-        throw new BadRequestException('Số tiền hoàn phải là số không âm!');
-      }
+      if (!Number.isFinite(parsed) || parsed < 0) throw new BadRequestException('Số tiền hoàn phải là số không âm!');
     }
     const rawMode = mode || refundMode;
     const hasAmount = refundAmount !== undefined;
     const resolvedMode = rawMode ? String(rawMode).trim().toUpperCase() : (hasAmount ? 'CUSTOM' : 'NO_REFUND');
     if (!FORCE_CANCEL_MODES.includes(resolvedMode)) throw new BadRequestException(`Chế độ hoàn tiền không hợp lệ (${FORCE_CANCEL_MODES.join(', ')})!`);
-    if (resolvedMode === 'NO_REFUND') {
-      return { resolvedMode, finalRefund: 0 };
-    }
+    if (resolvedMode === 'NO_REFUND') return { resolvedMode, finalRefund: 0 };
     if (resolvedMode === 'CUSTOM') {
       if (!hasAmount) throw new BadRequestException('Vui lòng nhập số tiền hoàn cho chế độ CUSTOM!');
       return { resolvedMode, finalRefund: Math.round(Number(refundAmount)) };
     }
     const effPrice = Math.max(0, Number(account.effectivePriceMonth ?? 50000));
-    if (resolvedMode === 'FULL_REFUND') return { resolvedMode, finalRefund: effPrice };
-    const remainingMs = account.rentalExpiresAt ? Math.max(0, new Date(account.rentalExpiresAt).getTime() - now) : 0;
-    const gross = remainingMs > 0 ? Math.floor((Math.round(remainingMs / 1000) / (30 * 86400)) * effPrice) : 0;
-    let feePct = 0;
-    if (applyCancellationFee) {
-      feePct = 10;
-      try {
-        const rules = this.settingRepo ? await this.settingRepo.get('rental_allocation_rules') : null;
-        if (rules?.cancellationFeePercent !== undefined) feePct = Number(rules.cancellationFeePercent);
-      } catch (e) {}
+    if (resolvedMode === 'FULL_REFUND') {
+      const fullPreview = RentalRefundCalculator.calculateRefundPreview({ effectivePriceMonth: effPrice, rentalExpiresAt: account.rentalExpiresAt, cancelFeePercent: 0, now });
+      return { resolvedMode, finalRefund: fullPreview.grossRefund };
     }
-    return { resolvedMode, finalRefund: Math.max(0, gross - Math.floor((gross * feePct) / 100)) };
+    const feePct = applyCancellationFee === false ? 0 : await this._getCancellationFeePercent();
+    const preview = RentalRefundCalculator.calculateRefundPreview({ effectivePriceMonth: effPrice, rentalExpiresAt: account.rentalExpiresAt, cancelFeePercent: feePct, now });
+    return { resolvedMode, finalRefund: preview.refundAmount };
   }
 
   async _buildUserEmailMap() {
     const map = new Map();
     if (!this.userRepo?.findAll) return map;
-    try { for (const u of await this.userRepo.findAll()) map.set(u.id, u.email); } catch (e) {}
+    try { for (const u of await this.userRepo.findAll()) map.set(u.id, u.email); } catch (_) {}
     return map;
   }
 
@@ -178,9 +208,9 @@ class AdminRentalManagementUseCase {
     try {
       await this.auditLogService.log({
         actorId: actor?.actorId || null, actorEmail: actor?.actorEmail || null, actorRole: actor?.actorRole || null,
-        action, targetType: 'ACCOUNT', targetId, beforeState, afterState, metadata, ipAddress: actor?.ipAddress || null
+        action, targetType: 'RENTAL', targetId, beforeState, afterState, metadata, ipAddress: actor?.ipAddress || null
       });
-    } catch (e) {}
+    } catch (_) {}
   }
 }
 

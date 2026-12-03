@@ -33,6 +33,29 @@ class AdminBiController {
     }
   }
 
+  async getDashboard(req, res, sendJson) {
+    try {
+      const q = req.query || {};
+      const [overview, revenue, rentals, users, proxies, bots, vouchers] = await Promise.all([
+        this.getBiOverviewUseCase.execute(q),
+        this.getBiAnalyticsUseCase.getRevenue(q),
+        this.getBiAnalyticsUseCase.getRentals(q),
+        this.getBiAnalyticsUseCase.getUsers(q),
+        this.getBiAnalyticsUseCase.getProxies(q),
+        this.getBiAnalyticsUseCase.getBots(q),
+        this.getBiAnalyticsUseCase.getVouchers(q)
+      ]);
+      return this._sendOk(
+        res,
+        sendJson,
+        { overview, revenue, rentals, users, proxies, bots, vouchers },
+        'Lấy dữ liệu dashboard BI thành công!'
+      );
+    } catch (err) {
+      return this._sendError(res, sendJson, err);
+    }
+  }
+
   async getRevenue(req, res, sendJson) {
     try {
       const data = await this.getBiAnalyticsUseCase.getRevenue(req.query || {});

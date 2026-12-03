@@ -173,10 +173,14 @@ window.SettingsModal = function SettingsModal({ config, theme = 'dark', setTheme
         <div className="form-row">
           <div className="form-group">
             <label>Chế độ lưu RMS:</label>
-            <select className="form-control" value={rmsMode} onChange={e => setRmsMode(e.target.value)}>
-              <option value="file">Lưu vào File (Khuyên dùng để giữ nick)</option>
-              <option value="memory">Lưu vào RAM (Xóa khi tắt bot)</option>
-            </select>
+            <window.CustomSelect
+              value={rmsMode}
+              onChange={(val) => setRmsMode(val)}
+              options={[
+                { value: 'file', label: 'Lưu vào File (Khuyên dùng để giữ nick)' },
+                { value: 'memory', label: 'Lưu vào RAM (Xóa khi tắt bot)' }
+              ]}
+            />
           </div>
           <div className="form-group">
             <label>Giới hạn RAM (MB):</label>
@@ -280,6 +284,30 @@ window.SettingsModal = function SettingsModal({ config, theme = 'dark', setTheme
               <span>{fieldErrors.password}</span>
             </div>
           )}
+        </div>
+
+        <hr className="divider settings-divider" />
+        {/* System Infrastructure Status (PayOS .env & Proxy Allocation Security) */}
+        <div className="farm-section-card payos-env-card">
+          <div className="payos-env-header">
+            <span className="sidebar-section-lbl">HẠ TẦNG PAYOS (.ENV) & BẢO MẬT PROXY MÁY CHỦ</span>
+          </div>
+          <div className="payos-env-box">
+            <div className="payos-env-row">
+              <span className="payos-env-status-lbl">Webhook PayOS:</span>
+              <code className="payos-env-webhook">{window.location.origin}/api/billing/payos-webhook</code>
+            </div>
+            <div className="payos-env-row">
+              <span className="payos-env-status-lbl">Phân bổ Proxy:</span>
+              <strong>Best-Fit 6/6 (3 Hoàn Mỹ + 3 Diệu Kỳ) • Fail-Closed SOCKS5</strong>
+            </div>
+          </div>
+          <div className="payos-env-note">
+            <window.Icon name="info" size={14} color="var(--apple-blue)" />
+            <span>
+              Khóa bảo mật PayOS (<code>PAYOS_CLIENT_ID</code>, <code>PAYOS_API_KEY</code>, <code>PAYOS_CHECKSUM_KEY</code>) được đọc trực tiếp từ file <code>.env</code> trên máy chủ.
+            </span>
+          </div>
         </div>
       </form>
     </window.ModalBase>

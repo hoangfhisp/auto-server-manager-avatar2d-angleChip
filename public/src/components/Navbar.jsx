@@ -49,7 +49,7 @@ window.Navbar = function Navbar({
 
         {/* User Profile Badge (JWT Auth) */}
         {currentUser && (
-          <div className="navbar-user-profile" title={`Đăng nhập với ${currentUser.email}`}>
+          <div className="navbar-user-profile mobile-hide-in-header" title={`Đăng nhập với ${currentUser.email}`}>
             <div className="navbar-user-avatar">
               {(currentUser.email || 'U')[0].toUpperCase()}
             </div>
@@ -57,7 +57,7 @@ window.Navbar = function Navbar({
             {onLogout && (
               <button
                 type="button"
-                className="navbar-logout-btn"
+                className="navbar-logout-btn mobile-hide-in-header"
                 onClick={onLogout}
                 title="Đăng xuất khỏi hệ thống"
                 aria-label="Đăng xuất"
@@ -70,7 +70,7 @@ window.Navbar = function Navbar({
 
         {/* Theme Quick Switcher Button */}
         <button
-          className="btn btn-icon"
+          className="btn btn-icon mobile-hide-in-header"
           onClick={toggleTheme}
           title={theme === 'dark' ? 'Chuyển sang Chế độ Sáng' : 'Chuyển sang Chế độ Tối'}
         >
@@ -81,7 +81,7 @@ window.Navbar = function Navbar({
         {onOpenAdmin && (
           <button
             type="button"
-            className={`btn btn-icon navbar-admin-btn ${isAdminView ? 'active' : ''}`}
+            className={`btn btn-icon navbar-admin-btn mobile-hide-in-header ${isAdminView ? 'active' : ''}`}
             onClick={onOpenAdmin}
             title={isAdminView ? 'Quay lại Quản Lý Bot' : 'Mở Admin Dashboard & BI'}
             aria-label="Admin Dashboard"
@@ -91,7 +91,7 @@ window.Navbar = function Navbar({
         )}
 
         {/* Settings Button */}
-        <button className="btn btn-icon" onClick={onOpenSettings} title="Cài đặt cấu hình">
+        <button className="btn btn-icon mobile-hide-in-header" onClick={onOpenSettings} title="Cài đặt cấu hình">
           <window.Icon name="settings" size={16} />
         </button>
       </div>

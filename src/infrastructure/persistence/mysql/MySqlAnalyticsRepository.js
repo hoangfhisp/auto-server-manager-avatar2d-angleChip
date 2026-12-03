@@ -1,7 +1,7 @@
 const IAnalyticsRepository = require('../../../domain/repositories/IAnalyticsRepository');
 const { DateTimeUtil } = require('../../../shared/utils/dateTime');
 
-const VALID_GRANULARITIES = new Set(['day', 'week', 'month']);
+const VALID_GRANULARITIES = new Set(['day', 'week', 'month', 'year']);
 
 /**
  * MySqlAnalyticsRepository (Infrastructure Layer - Adapter)
@@ -64,6 +64,9 @@ class MySqlAnalyticsRepository extends IAnalyticsRepository {
     if (gran === 'month') {
       return `DATE_FORMAT(${shifted}, '%Y-%m')`;
     }
+    if (gran === 'year') {
+      return `DATE_FORMAT(${shifted}, '%Y')`;
+    }
     return `DATE_FORMAT(${shifted}, '%Y-%m-%d')`;
   }
 
@@ -75,19 +78,33 @@ class MySqlAnalyticsRepository extends IAnalyticsRepository {
       SELECT
         COALESCE(SUM(CASE WHEN t.type = 'TOPUP' THEN CASE WHEN t.cash_amount > 0 THEN t.cash_amount ELSE t.amount END ELSE 0 END), 0) AS cashTotal,
         COALESCE(SUM(CASE WHEN t.type = 'TOPUP' THEN COALESCE(t.bonus_amount, 0) ELSE 0 END), 0) AS bonusTotal,
+        COALESCE(SUM(CASE WHEN t.type = 'RENTAL' THEN ABS(t.amount) ELSE 0 END), 0) AS rentalRevenue,
+        COALESCE(SUM(CASE WHEN t.type = 'RENEWAL' THEN ABS(t.amount) ELSE 0 END), 0) AS renewalRevenue,
+        COALESCE(SUM(CASE WHEN t.type = 'REFUND' THEN ABS(t.amount) ELSE 0 END), 0) AS refundTotal,
         COALESCE(SUM(CASE WHEN t.type = 'ADMIN_CREDIT' THEN t.amount ELSE 0 END), 0) AS adminCredits,
         COALESCE(SUM(CASE WHEN t.type = 'ADMIN_DEBIT' THEN ABS(t.amount) ELSE 0 END), 0) AS adminDebits
       FROM transactions t
       WHERE ${txWhere}
     `;
 
+    const userDateRange = this._buildDateConditions('created_at', { from, to });
+    const newUsersSubquery = userDateRange.conditions.length > 0
+      ? `(SELECT COUNT(*) FROM users WHERE ${userDateRange.conditions.join(' AND ')})`
+      : `(SELECT COUNT(*) FROM users)`;
+
     const entitySql = `
       SELECT
         (SELECT COUNT(*) FROM users) AS totalUsers,
         (SELECT COUNT(*) FROM users WHERE status = 'ACTIVE') AS activeUsers,
+        (SELECT COUNT(*) FROM users WHERE status = 'BANNED') AS bannedUsers,
+        (SELECT COUNT(*) FROM users WHERE status = 'INACTIVE') AS inactiveUsers,
+        (SELECT COUNT(DISTINCT user_id) FROM accounts WHERE deleted_at IS NULL AND user_id IS NOT NULL AND rental_expires_at IS NOT NULL AND rental_expires_at > UTC_TIMESTAMP()) AS usersWithActiveRentals,
+        ${newUsersSubquery} AS newUsersInRange,
         (SELECT COUNT(*) FROM accounts WHERE deleted_at IS NULL) AS totalBots,
         (SELECT COUNT(*) FROM accounts WHERE deleted_at IS NULL AND rental_expires_at IS NOT NULL AND rental_expires_at > UTC_TIMESTAMP()) AS activeRentals,
         (SELECT COUNT(*) FROM accounts WHERE deleted_at IS NULL AND rental_expires_at IS NOT NULL AND rental_expires_at > UTC_TIMESTAMP() AND rental_expires_at <= DATE_ADD(UTC_TIMESTAMP(), INTERVAL 3 DAY)) AS expiringSoon,
+        (SELECT COUNT(*) FROM accounts WHERE deleted_at IS NULL AND rental_plan IS NOT NULL AND (rental_expires_at IS NULL OR rental_expires_at <= UTC_TIMESTAMP())) AS expiredRentals,
+        (SELECT COUNT(*) FROM accounts WHERE deleted_at IS NULL AND rental_plan IS NOT NULL AND rental_expires_at IS NOT NULL AND rental_expires_at <= UTC_TIMESTAMP() AND rental_expires_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 3 DAY)) AS gracePendingRentals,
         (SELECT COUNT(*) FROM accounts WHERE deleted_at IS NULL AND proxy_id IS NOT NULL) AS usedSlots
     `;
 
@@ -95,13 +112,15 @@ class MySqlAnalyticsRepository extends IAnalyticsRepository {
       SELECT
         COUNT(*) AS totalProxies,
         COALESCE(SUM(CASE WHEN status = 'ACTIVE' AND is_expired = 0 THEN 1 ELSE 0 END), 0) AS activeProxies,
+        COALESCE(SUM(CASE WHEN status = 'DRAINING' AND is_expired = 0 THEN 1 ELSE 0 END), 0) AS drainingProxies,
+        COALESCE(SUM(CASE WHEN status = 'EXPIRED' OR is_expired = 1 THEN 1 ELSE 0 END), 0) AS expiredProxies,
         COALESCE(SUM(COALESCE(max_slots, 6)), 0) AS totalSlots
       FROM proxies
     `;
 
     const [txRows, entityRows, proxyRows] = await Promise.all([
       this._query(txSql, txRange.params),
-      this._query(entitySql),
+      this._query(entitySql, userDateRange.params),
       this._query(proxySql)
     ]);
 
@@ -115,11 +134,15 @@ class MySqlAnalyticsRepository extends IAnalyticsRepository {
 
     const cashTotal = Number(txRow.cashTotal || 0);
     const bonusTotal = Number(txRow.bonusTotal || 0);
+    const rentalRevenue = Number(txRow.rentalRevenue || 0);
+    const renewalRevenue = Number(txRow.renewalRevenue || 0);
+    const refundTotal = Number(txRow.refundTotal || 0);
     const adminCredits = Number(txRow.adminCredits || 0);
     const adminDebits = Number(txRow.adminDebits || 0);
     const netAdminAdjustments = adminCredits - adminDebits;
     const totalSlots = Number(pxRow.totalSlots || 0);
     const usedSlots = Number(entRow.usedSlots || 0);
+    const activeRentals = Number(entRow.activeRentals || 0);
 
     return {
       // Intentional E2E contract (test/e2e_bi_admin_4tier.test.js:832):
@@ -128,16 +151,33 @@ class MySqlAnalyticsRepository extends IAnalyticsRepository {
       revenueTotal: cashTotal + netAdminAdjustments,
       cashTotal,
       bonusTotal,
+      rentalRevenue,
+      renewalRevenue,
+      refundTotal,
+      adminCredits,
+      adminDebits,
       netAdminAdjustments,
-      activeRentals: Number(entRow.activeRentals || 0),
+      activeRentals,
       expiringSoon: Number(entRow.expiringSoon || 0),
+      runningRentals: 0,
+      stoppedRentals: activeRentals,
+      expiredRentals: Number(entRow.expiredRentals || 0),
+      gracePendingRentals: Number(entRow.gracePendingRentals || 0),
       totalUsers: Number(entRow.totalUsers || 0),
       activeUsers: Number(entRow.activeUsers || 0),
+      bannedUsers: Number(entRow.bannedUsers || 0),
+      inactiveUsers: Number(entRow.inactiveUsers || 0),
+      usersWithActiveRentals: Number(entRow.usersWithActiveRentals || 0),
+      newUsersInRange: Number(entRow.newUsersInRange || 0),
       runningBots: 0,
       totalBots: Number(entRow.totalBots || 0),
       proxyUtilizationPct: totalSlots > 0 ? Math.round((usedSlots / totalSlots) * 10000) / 100 : 0,
       activeProxies: Number(pxRow.activeProxies || 0),
+      drainingProxies: Number(pxRow.drainingProxies || 0),
+      expiredProxies: Number(pxRow.expiredProxies || 0),
+      usedSlots,
       totalProxies: Number(pxRow.totalProxies || 0),
+      totalSlots,
       deltas: { revenuePct: 0, rentalsPct: 0, usersPct: 0 }
     };
   }
@@ -596,24 +636,54 @@ class MySqlAnalyticsRepository extends IAnalyticsRepository {
     const now = Date.now();
     const cashTotal = txs.filter((t) => t.type === 'TOPUP').reduce((s, t) => s + Number(t.cashAmount || t.amount || 0), 0);
     const bonusTotal = txs.filter((t) => t.type === 'TOPUP').reduce((s, t) => s + Number(t.bonusAmount || 0), 0);
+    const rentalRevenue = txs.filter((t) => t.type === 'RENTAL').reduce((s, t) => s + Math.abs(Number(t.amount || 0)), 0);
+    const renewalRevenue = txs.filter((t) => t.type === 'RENEWAL').reduce((s, t) => s + Math.abs(Number(t.amount || 0)), 0);
+    const refundTotal = txs.filter((t) => t.type === 'REFUND').reduce((s, t) => s + Math.abs(Number(t.amount || 0)), 0);
     const adminCredits = txs.filter((t) => t.type === 'ADMIN_CREDIT').reduce((s, t) => s + Number(t.amount || 0), 0);
     const adminDebits = txs.filter((t) => t.type === 'ADMIN_DEBIT').reduce((s, t) => s + Math.abs(Number(t.amount || 0)), 0);
     const totalSlots = proxies.reduce((s, p) => s + Number(p.maxSlots || 6), 0);
     const usedSlots = accounts.filter((a) => a.proxyId).length;
+    const activeRentalsList = accounts.filter((a) => a.rentalExpiresAt && new Date(a.rentalExpiresAt).getTime() > now);
+    const activeRentals = activeRentalsList.length;
+    const runningRentals = activeRentalsList.filter((a) => a.status === 'RUNNING').length;
+    const { fromDate, toDate } = DateTimeUtil.parseUtc7Range(range || {});
+    const newUsersInRange = users.filter((u) => {
+      const ts = u.createdAt ? new Date(u.createdAt).getTime() : 0;
+      if (fromDate && ts < fromDate.getTime()) return false;
+      if (toDate && ts > toDate.getTime()) return false;
+      return true;
+    }).length;
     return {
       revenueTotal: cashTotal + adminCredits - adminDebits,
       cashTotal,
       bonusTotal,
+      rentalRevenue,
+      renewalRevenue,
+      refundTotal,
+      adminCredits,
+      adminDebits,
       netAdminAdjustments: adminCredits - adminDebits,
-      activeRentals: accounts.filter((a) => a.rentalExpiresAt && new Date(a.rentalExpiresAt).getTime() > now).length,
-      expiringSoon: accounts.filter((a) => a.rentalExpiresAt && new Date(a.rentalExpiresAt).getTime() > now && new Date(a.rentalExpiresAt).getTime() <= now + 3 * 86400 * 1000).length,
+      activeRentals,
+      expiringSoon: activeRentalsList.filter((a) => new Date(a.rentalExpiresAt).getTime() <= now + 3 * 86400 * 1000).length,
+      runningRentals,
+      stoppedRentals: Math.max(0, activeRentals - runningRentals),
+      expiredRentals: accounts.filter((a) => a.rentalPlan && (!a.rentalExpiresAt || new Date(a.rentalExpiresAt).getTime() <= now)).length,
+      gracePendingRentals: accounts.filter((a) => a.rentalPlan && a.rentalExpiresAt && new Date(a.rentalExpiresAt).getTime() <= now && new Date(a.rentalExpiresAt).getTime() >= now - 3 * 86400 * 1000).length,
       totalUsers: users.length,
       activeUsers: users.filter((u) => u.status === 'ACTIVE').length,
+      bannedUsers: users.filter((u) => u.status === 'BANNED').length,
+      inactiveUsers: users.filter((u) => u.status === 'INACTIVE').length,
+      usersWithActiveRentals: new Set(activeRentalsList.map((a) => a.userId).filter(Boolean)).size,
+      newUsersInRange,
       runningBots: accounts.filter((a) => a.status === 'RUNNING').length,
       totalBots: accounts.length,
       proxyUtilizationPct: totalSlots > 0 ? Math.round((usedSlots / totalSlots) * 10000) / 100 : 0,
       activeProxies: proxies.filter((p) => p.status === 'ACTIVE' && !p.isExpired).length,
+      drainingProxies: proxies.filter((p) => p.status === 'DRAINING' && !p.isExpired).length,
+      expiredProxies: proxies.filter((p) => p.status === 'EXPIRED' || p.isExpired).length,
+      usedSlots,
       totalProxies: proxies.length,
+      totalSlots,
       deltas: { revenuePct: 0, rentalsPct: 0, usersPct: 0 }
     };
   }

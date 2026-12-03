@@ -28,6 +28,11 @@ module.exports = function createAdminBillingRoutes(adminBillingController) {
     return adminBillingController.listRentals(req, res, helpers.sendJson);
   });
 
+  router.get('/api/admin/rentals/:accountId/cancel-preview', (req, res, helpers) => {
+    if (!adminOnly(req, res, helpers)) return;
+    return adminBillingController.getCancelPreview(req, res, helpers.sendJson);
+  });
+
   router.post('/api/admin/rentals/:accountId/extend', (req, res, helpers) => {
     if (!adminOnly(req, res, helpers)) return;
     return adminBillingController.extendRental(req, res, helpers.sendJson, helpers.parseJsonBody);

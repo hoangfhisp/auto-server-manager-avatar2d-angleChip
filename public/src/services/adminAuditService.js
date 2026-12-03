@@ -31,6 +31,10 @@
 
     runDataQuality() {
       return http().post('/api/admin/data-quality/run', {});
+    },
+
+    cleanupStalePayos(maxAgeMinutes = 30) {
+      return http().post(`/api/admin/data-quality/cleanup-payos?maxAgeMinutes=${encodeURIComponent(maxAgeMinutes)}`, {});
     }
   };
 

@@ -18,6 +18,16 @@ module.exports = function createAdminAllocationRoutes(adminAllocationController)
     return adminAllocationController.updateRules(req, res, helpers.sendJson, helpers.parseJsonBody);
   });
 
+  router.get('/api/admin/vouchers/count', async (req, res, helpers) => {
+    if (!adminOnly(req, res, helpers)) return;
+    return adminAllocationController.getVoucherCount(req, res, helpers.sendJson);
+  });
+
+  router.get('/api/admin/vouchers', async (req, res, helpers) => {
+    if (!adminOnly(req, res, helpers)) return;
+    return adminAllocationController.listVouchers(req, res, helpers.sendJson);
+  });
+
   router.post('/api/admin/vouchers', async (req, res, helpers) => {
     if (!adminOnly(req, res, helpers)) return;
     return adminAllocationController.createVoucher(req, res, helpers.sendJson, helpers.parseJsonBody);

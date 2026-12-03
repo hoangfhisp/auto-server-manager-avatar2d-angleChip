@@ -10,8 +10,10 @@
   function AdminNavigationBar({
     activeSection = 'overview',
     onSelectSection,
-    onBackToBots,
-    onOpenExport
+    onOpenExport,
+    onOpenHealth,
+    healthHasAlert = false,
+    healthIssueCount = 0
   }) {
     return (
       <nav className="admin-nav-bar" aria-label="Điều hướng Admin Dashboard">
@@ -27,23 +29,26 @@
               <span>{sec.label}</span>
             </button>
           ))}
-          {onBackToBots && (
-            <button
-              type="button"
-              className="admin-nav-tab is-back"
-              onClick={onBackToBots}
-            >
-              <window.Icon name="arrow-left" size={15} />
-              <span>Quay Lại Bot</span>
-            </button>
-          )}
         </div>
 
         <div className="admin-nav-actions">
+          {onOpenHealth && (
+            <button
+              type="button"
+              className={`btn btn-sm admin-health-trigger ${healthHasAlert ? 'btn-danger-outline is-alert' : 'btn-secondary'}`}
+              onClick={onOpenHealth}
+              title={healthHasAlert ? `Có ${healthIssueCount} cảnh báo sức khỏe hệ thống` : 'Sức khỏe tích hợp hệ thống'}
+              aria-label="Sức khỏe hệ thống"
+            >
+              <window.Icon name="activity" size={14} />
+              <span className="admin-health-btn-label">Hệ Thống</span>
+              <span className={`admin-health-dot ${healthHasAlert ? 'is-alert' : 'is-ok'}`} />
+            </button>
+          )}
           {onOpenExport && (
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
+              className="btn btn-primary btn-sm"
               onClick={onOpenExport}
             >
               <window.Icon name="download" size={14} />

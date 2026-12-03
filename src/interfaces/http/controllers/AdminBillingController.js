@@ -92,6 +92,17 @@ class AdminBillingController {
     }
   }
 
+  async getCancelPreview(req, res, sendJson) {
+    try {
+      const result = await this.adminRentalManagementUseCase.getCancelPreview({
+        accountId: req.params?.accountId
+      });
+      return sendJson(res, 200, ApiResponse.success(result, 'Tính toán hoàn tiền dự kiến thành công!'));
+    } catch (err) {
+      return sendErrorResponse(res, sendJson, err);
+    }
+  }
+
   async extendRental(req, res, sendJson, parseJsonBody) {
     try {
       const body = await parseJsonBody(req);
@@ -99,6 +110,10 @@ class AdminBillingController {
         accountId: req.params?.accountId,
         days: body.days,
         reason: body.reason,
+        billingMode: body.billingMode,
+        discountPercent: body.discountPercent,
+        applyDurationDiscount: body.applyDurationDiscount !== false,
+        deductUserWallet: Boolean(body.deductUserWallet),
         actor: this._extractActor(req)
       });
       const resp = ApiResponse.success(result, 'Gia hạn gói thuê thành công!');

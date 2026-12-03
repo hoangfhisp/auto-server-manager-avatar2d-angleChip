@@ -258,6 +258,10 @@ class HttpServer {
       this.auditLogService,
       this.allocationMutex
     );
+    this.adminDataQualityController = options.adminDataQualityController || new AdminDataQualityController(this.dataQualityService, this.billingUseCase);
+    if (this.proxyLifecycleCron && typeof this.proxyLifecycleCron.setBillingUseCase === 'function') {
+      this.proxyLifecycleCron.setBillingUseCase(this.billingUseCase);
+    }
     this.manageAllocationUseCase = options.manageAllocationUseCase || new ManageRentalAllocationsUseCase(
       this.settingRepo,
       this.voucherRepo,
@@ -292,7 +296,6 @@ class HttpServer {
     this.billingController = options.billingController || new BillingController(this.billingUseCase, this.userRepo);
     this.adminAllocationController = options.adminAllocationController || new AdminAllocationController(this.manageAllocationUseCase);
     this.adminAuditController = options.adminAuditController || new AdminAuditController(this.auditLogService, this.proxyMigrationLogRepo);
-    this.adminDataQualityController = options.adminDataQualityController || new AdminDataQualityController(this.dataQualityService);
 
     // M3: BI Analytics, Cache, Health & Streaming CSV Export
     this.analyticsCache = options.analyticsCache || new InMemoryAnalyticsCache();
@@ -648,7 +651,15 @@ class HttpServer {
     if (this.analyticsCache && typeof this.analyticsCache.destroy === 'function') {
       this.analyticsCache.destroy();
     }
+    if (this.emailService && this.emailService.transporter && typeof this.emailService.transporter.close === 'function') {
+      try {
+        this.emailService.transporter.close();
+      } catch (e) {}
+    }
     if (this.server) {
+      if (typeof this.server.closeAllConnections === 'function') {
+        this.server.closeAllConnections();
+      }
       await new Promise((resolve) => this.server.close(resolve));
       this.server = null;
     }

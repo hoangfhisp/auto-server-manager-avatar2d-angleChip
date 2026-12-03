@@ -62,8 +62,21 @@ window.DialogModal = function DialogModal({
     }
   };
 
+  const mouseDownOnOverlayRef = React.useRef(false);
+
   const dialogContent = (
-    <div className="dialog-overlay" onClick={handleCancel}>
+    <div
+      className="dialog-overlay"
+      onMouseDown={(e) => {
+        mouseDownOnOverlayRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && mouseDownOnOverlayRef.current) {
+          handleCancel();
+        }
+        mouseDownOnOverlayRef.current = false;
+      }}
+    >
       <div className="dialog-card" onClick={(e) => e.stopPropagation()}>
         <div className="dialog-header">
           <div
