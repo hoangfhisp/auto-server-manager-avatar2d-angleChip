@@ -16,7 +16,7 @@ const TABLES = {
       balance: { type: 'BIGINT', notNull: true, default: 0 },
       token_version: { type: 'INT', notNull: true, default: 1 },
       last_login_at: { type: 'DATETIME', null: true },
-      created_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' },
+      created_at: { type: 'TIMESTAMP', notNull: true, default: 'CURRENT_TIMESTAMP' },
       updated_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP' }
     },
     indexes: [
@@ -40,7 +40,7 @@ const TABLES = {
       max_accounts: { type: 'INT', notNull: true, default: 6 },
       is_default: { type: 'BOOLEAN', notNull: true, default: 0 },
       proxy_config: { type: 'JSON', null: true },
-      created_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' },
+      created_at: { type: 'TIMESTAMP', notNull: true, default: 'CURRENT_TIMESTAMP' },
       updated_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP' }
     },
     indexes: [
@@ -72,7 +72,7 @@ const TABLES = {
       fail_count: { type: 'INT', notNull: true, default: 0 },
       last_checked: { type: 'DATETIME', null: true },
       last_rotated_at: { type: 'DATETIME', null: true },
-      created_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' },
+      created_at: { type: 'TIMESTAMP', notNull: true, default: 'CURRENT_TIMESTAMP' },
       updated_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP' }
     },
     indexes: [
@@ -110,7 +110,7 @@ const TABLES = {
       fish_settings: { type: 'JSON', null: true },
       sell_ore_settings: { type: 'JSON', null: true },
       deleted_at: { type: 'DATETIME', null: true },
-      created_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' },
+      created_at: { type: 'TIMESTAMP', notNull: true, default: 'CURRENT_TIMESTAMP' },
       updated_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP' }
     },
     indexes: [
@@ -153,7 +153,7 @@ const TABLES = {
       show_admin_identity: { type: 'BOOLEAN', notNull: true, default: 0 },
       idempotency_key: { type: 'VARCHAR(100)', null: true },
       status: { type: "ENUM('SUCCESS', 'PENDING', 'FAILED', 'CANCELLED')", notNull: true, default: "'SUCCESS'" },
-      created_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' },
+      created_at: { type: 'TIMESTAMP', notNull: true, default: 'CURRENT_TIMESTAMP' },
       updated_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP' }
     },
     indexes: [
@@ -189,7 +189,7 @@ const TABLES = {
       used_count: { type: 'INT', notNull: true, default: 0 },
       expires_at: { type: 'DATETIME', null: true },
       is_active: { type: 'BOOLEAN', notNull: true, default: 1 },
-      created_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' },
+      created_at: { type: 'TIMESTAMP', notNull: true, default: 'CURRENT_TIMESTAMP' },
       updated_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP' },
       deleted_at: { type: 'DATETIME', null: true }
     },
@@ -220,7 +220,7 @@ const TABLES = {
       token_hash: { type: 'VARCHAR(64)', notNull: true },
       expires_at: { type: 'DATETIME', notNull: true },
       revoked_at: { type: 'DATETIME', null: true },
-      created_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' }
+      created_at: { type: 'TIMESTAMP', notNull: true, default: 'CURRENT_TIMESTAMP' }
     },
     indexes: [
       { name: 'idx_refresh_tokens_user_id', columns: ['user_id'] },
@@ -243,7 +243,7 @@ const TABLES = {
       to_server_id: { type: 'TINYINT', notNull: true },
       is_emergency: { type: 'BOOLEAN', notNull: true, default: 0 },
       reason: { type: 'VARCHAR(255)', notNull: true },
-      created_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' }
+      created_at: { type: 'TIMESTAMP', notNull: true, default: 'CURRENT_TIMESTAMP' }
     },
     indexes: [
       { name: 'idx_pml_account', columns: ['account_id'] },
@@ -266,7 +266,7 @@ const TABLES = {
       after_state: { type: 'JSON', null: true },
       metadata: { type: 'JSON', null: true },
       ip_address: { type: 'VARCHAR(64)', null: true },
-      created_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP' }
+      created_at: { type: 'TIMESTAMP', notNull: true, default: 'CURRENT_TIMESTAMP' }
     },
     indexes: [
       { name: 'idx_audit_logs_actor_created', columns: ['actor_id', 'created_at'] },
