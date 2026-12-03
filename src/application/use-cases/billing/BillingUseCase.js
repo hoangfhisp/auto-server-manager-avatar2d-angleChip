@@ -738,6 +738,85 @@ class BillingUseCase {
       isValid: true
     };
   }
+
+  /**
+   * Automatically checks & resolves stale PENDING PayOS orders older than maxAgeMinutes:
+   * - If PayOS reports PAID -> settles & credits wallet atomically (never drops paid orders).
+   * - Otherwise (EXPIRED/CANCELLED or unreachable & older than maxAgeMinutes) -> marks CANCELLED.
+   */
+  async cleanupStalePendingPayOsOrders({ maxAgeMinutes = 30, actor = null } = {}) {
+    if (!this.transactionRepo) {
+      return { checked: 0, settled: 0, cancelled: 0, errors: [] };
+    }
+    const cutoffMs = Date.now() - Math.max(1, Number(maxAgeMinutes) || 30) * 60 * 1000;
+    let list = [];
+    if (typeof this.transactionRepo.search === 'function') {
+      const res = await this.transactionRepo.search({ page: 1, limit: 500, type: 'TOPUP', status: 'PENDING' });
+      list = Array.isArray(res?.items) ? res.items : [];
+    } else if (typeof this.transactionRepo.findAll === 'function') {
+      const all = await this.transactionRepo.findAll(1000, 0);
+      list = (Array.isArray(all) ? all : []).filter((t) => t.type === 'TOPUP' && t.status === 'PENDING');
+    } else if (this.transactionRepo.txs instanceof Map) {
+      list = Array.from(this.transactionRepo.txs.values()).filter((t) => t.type === 'TOPUP' && t.status === 'PENDING');
+    }
+
+    const staleOrders = list.filter((t) => {
+      if (!t || !t.orderCode || String(t.status).toUpperCase() !== 'PENDING') return false;
+      const createdMs = t.createdAt ? new Date(t.createdAt).getTime() : 0;
+      return createdMs > 0 && createdMs <= cutoffMs;
+    });
+
+    let settled = 0;
+    let cancelled = 0;
+    const errors = [];
+
+    for (const tx of staleOrders) {
+      try {
+        let gwStatus = null;
+        if (this.payOsService && typeof this.payOsService.getPaymentLinkInformation === 'function') {
+          try {
+            const info = await this.payOsService.getPaymentLinkInformation(tx.orderCode);
+            gwStatus = String(info?.status || '').toUpperCase();
+          } catch (_) {
+            gwStatus = null;
+          }
+        }
+
+        if (gwStatus === 'PAID') {
+          await this.verifyAndCompletePayOsOrder({ orderCode: tx.orderCode, userId: tx.userId });
+          settled += 1;
+          continue;
+        }
+
+        if (typeof this.transactionRepo.claimPendingTransaction === 'function') {
+          const ok = await this.transactionRepo.claimPendingTransaction(tx.id, { status: 'CANCELLED' });
+          if (ok) cancelled += 1;
+        } else {
+          await this.transactionRepo.update(tx.id, { status: 'CANCELLED' });
+          cancelled += 1;
+        }
+      } catch (err) {
+        errors.push({ orderCode: tx.orderCode, message: err.message });
+      }
+    }
+
+    if (this.auditLogService && typeof this.auditLogService.log === 'function' && (settled > 0 || cancelled > 0)) {
+      try {
+        await this.auditLogService.log({
+          actorId: actor?.actorId || null,
+          actorEmail: actor?.actorEmail || 'system-cron',
+          actorRole: actor?.actorRole || 'SYSTEM',
+          action: 'PAYOS_STALE_PENDING_CLEANUP',
+          targetType: 'TRANSACTION',
+          targetId: 'batch-payos-cleanup',
+          metadata: { maxAgeMinutes, checked: staleOrders.length, settled, cancelled, errorCount: errors.length },
+          ipAddress: actor?.ipAddress || null
+        });
+      } catch (_) {}
+    }
+
+    return { checked: staleOrders.length, settled, cancelled, errors };
+  }
 }
 
 module.exports = BillingUseCase;

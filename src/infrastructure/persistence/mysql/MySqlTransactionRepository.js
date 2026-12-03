@@ -241,7 +241,8 @@ class MySqlTransactionRepository {
           like(transactions.id, kw),
           like(transactions.description, kw),
           like(transactions.voucherCode, kw),
-          sql`CAST(${transactions.orderCode} AS CHAR) LIKE ${kw}`
+          sql`CAST(${transactions.orderCode} AS CHAR) LIKE ${kw}`,
+          sql`${transactions.userId} IN (SELECT id FROM users WHERE email LIKE ${kw} OR phone LIKE ${kw})`
         )
       );
     }

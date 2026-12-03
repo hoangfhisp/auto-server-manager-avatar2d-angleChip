@@ -14,7 +14,8 @@ class ProxyVnApiClient {
     this.defaultCategory = config.defaultCategory || process.env.PROXY_VN_DEFAULT_CATEGORY || 'DatacenterA';
     this.defaultType = (config.defaultType || process.env.PROXY_VN_DEFAULT_TYPE || 'SOCKS5').toUpperCase();
     this.timeoutMs = parseInt(config.timeoutMs || 15000, 10);
-    this.enabled = config.enabled !== undefined ? Boolean(config.enabled) : (process.env.PROXY_VN_ENABLED !== 'false');
+    // Opt-in strictly: disabled unless explicitly enabled via config/DB or PROXY_VN_ENABLED=true
+    this.enabled = config.enabled !== undefined ? Boolean(config.enabled) : (process.env.PROXY_VN_ENABLED === 'true');
   }
 
   _ensureEnabled() {

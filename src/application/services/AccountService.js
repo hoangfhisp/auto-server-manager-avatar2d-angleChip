@@ -449,7 +449,7 @@ class AccountService {
 
     const activeFileId = targetAcc.fileId || (await this.fileRepo.getActiveFileId()) || 'file_1';
     const targetFile = await this.fileRepo.findById(activeFileId);
-    const rmsInfo = RmsWriter.inspectRms(targetAcc, activeFileId);
+    const rmsInfo = RmsWriter.inspectRms(targetAcc, activeFileId, targetFile);
 
     return {
       account: {
@@ -478,9 +478,11 @@ class AccountService {
     if (!targetAcc) {
       throw new NotFoundException(`Không tìm thấy tài khoản với ID [${accountId}]!`);
     }
+    const activeFileId = targetAcc.fileId || (await this.fileRepo.getActiveFileId()) || 'file_1';
+    const targetFile = await this.fileRepo.findById(activeFileId);
     const RmsAuditService = require('./RmsAuditService');
-    const auditor = new RmsAuditService(this.settingRepo, this.fileRepo);
-    return auditor.auditAccount(targetAcc);
+    const auditor = new RmsAuditService(this.settingRepo, this.fileRepo, this.accountRepo);
+    return auditor.auditAccount(targetAcc, targetFile);
   }
 
   async fixAndSyncRms(accountId) {
@@ -490,11 +492,12 @@ class AccountService {
     }
 
     const activeFileId = targetAcc.fileId || (await this.fileRepo.getActiveFileId()) || 'file_1';
+    const targetFile = await this.fileRepo.findById(activeFileId);
     RmsWriter.writeUpThueRms(targetAcc, { targetCoins: targetAcc.targetCoins, upDays: targetAcc.upDays }, activeFileId);
     if (targetAcc.farmSettings) RmsWriter.writeFarmRms(targetAcc, targetAcc.farmSettings, activeFileId);
     if (targetAcc.diamondSettings) RmsWriter.writeDiamondRms(targetAcc, targetAcc.diamondSettings, activeFileId);
     if (targetAcc.fishSettings) RmsWriter.writeFishRms(targetAcc, targetAcc.fishSettings, activeFileId);
-    if (targetAcc.sellOreSettings) RmsWriter.writeSellOreRms(targetAcc, targetAcc.sellOreSettings, activeFileId);
+    if (targetAcc.sellOreSettings) RmsWriter.writeSellOreRms(targetAcc, targetAcc.sellOreSettings, activeFileId, targetFile);
 
     if (this.multiBotManager) {
       if (targetAcc.farmSettings) this.multiBotManager.applyFarmSettingsToBot(accountId, targetAcc.farmSettings);
@@ -504,14 +507,38 @@ class AccountService {
     }
 
     const RmsAuditService = require('./RmsAuditService');
-    const auditor = new RmsAuditService(this.settingRepo, this.fileRepo);
-    const auditReport = auditor.auditAccount(targetAcc);
+    const auditor = new RmsAuditService(this.settingRepo, this.fileRepo, this.accountRepo);
+    const auditReport = auditor.auditAccount(targetAcc, targetFile);
 
     return {
       success: true,
       message: `Đã tự động sửa và đồng bộ toàn bộ file RMS cho [${targetAcc.username}]!`,
       audit: auditReport
     };
+  }
+
+  async randomTestRms(accountId, rounds = 5) {
+    const targetAcc = await this.accountRepo.findById(accountId);
+    if (!targetAcc) {
+      throw new NotFoundException(`Không tìm thấy tài khoản với ID [${accountId}]!`);
+    }
+    const activeFileId = targetAcc.fileId || (await this.fileRepo.getActiveFileId()) || 'file_1';
+    const targetFile = await this.fileRepo.findById(activeFileId);
+    const RmsAuditService = require('./RmsAuditService');
+    const auditor = new RmsAuditService(this.settingRepo, this.fileRepo, this.accountRepo);
+    return auditor.randomTestAccount(targetAcc, rounds, targetFile);
+  }
+
+  async restoreOriginalRms(accountId) {
+    const targetAcc = await this.accountRepo.findById(accountId);
+    if (!targetAcc) {
+      throw new NotFoundException(`Không tìm thấy tài khoản với ID [${accountId}]!`);
+    }
+    const activeFileId = targetAcc.fileId || (await this.fileRepo.getActiveFileId()) || 'file_1';
+    const targetFile = await this.fileRepo.findById(activeFileId);
+    const RmsAuditService = require('./RmsAuditService');
+    const auditor = new RmsAuditService(this.settingRepo, this.fileRepo, this.accountRepo);
+    return auditor.restoreOriginalAccount(targetAcc, targetFile);
   }
 }
 

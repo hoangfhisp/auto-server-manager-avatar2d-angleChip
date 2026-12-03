@@ -18,5 +18,10 @@ module.exports = function createAdminDataQualityRoutes(adminDataQualityControlle
     return adminDataQualityController.runChecks(req, res, helpers.sendJson);
   });
 
+  router.post('/api/admin/data-quality/cleanup-payos', async (req, res, helpers) => {
+    if (!adminOnly(req, res, helpers)) return;
+    return adminDataQualityController.cleanupStalePayos(req, res, helpers.sendJson);
+  });
+
   return router;
 };

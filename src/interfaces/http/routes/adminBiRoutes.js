@@ -8,6 +8,11 @@ module.exports = function createAdminBiRoutes(adminBiController) {
   const router = new Router();
   const adminOnly = requireRole('ADMIN');
 
+  router.get('/api/admin/bi/dashboard', async (req, res, helpers) => {
+    if (!adminOnly(req, res, helpers)) return;
+    return adminBiController.getDashboard(req, res, helpers.sendJson);
+  });
+
   router.get('/api/admin/bi/overview', async (req, res, helpers) => {
     if (!adminOnly(req, res, helpers)) return;
     return adminBiController.getOverview(req, res, helpers.sendJson);

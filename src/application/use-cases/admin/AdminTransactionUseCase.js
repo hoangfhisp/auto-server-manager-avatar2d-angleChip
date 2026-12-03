@@ -23,6 +23,7 @@ class AdminTransactionUseCase {
 
     const range = (startDate || endDate) ? DateTimeUtil.parseUtc7Range({ from: startDate, to: endDate }) : { fromDate: null, toDate: null };
 
+    const emailMap = await this._buildUserEmailMap();
     let result;
     let summary;
     if (typeof this.transactionRepo.search === 'function') {
@@ -37,12 +38,11 @@ class AdminTransactionUseCase {
       const raw = typeof this.transactionRepo.findAll === 'function'
         ? await this.transactionRepo.findAll(10000, 0)
         : Array.from(this.transactionRepo.txs?.values?.() || []);
-      const filtered = this._filterInMemory(raw, { type: cleanType, status: cleanStatus, userId, search, range });
+      const filtered = this._filterInMemory(raw, { type: cleanType, status: cleanStatus, userId, search, range, emailMap });
       summary = this._computeSummary(filtered);
       result = { items: filtered.slice((p - 1) * l, p * l), total: filtered.length, page: p, limit: l };
     }
 
-    const emailMap = await this._buildUserEmailMap();
     const items = (result.items || []).map(tx => {
       const pub = typeof tx.toPublicJson === 'function' ? tx.toPublicJson() : { ...tx };
       return { ...pub, userEmail: emailMap.get(pub.userId) || null, actorEmail: pub.actorId ? (emailMap.get(pub.actorId) || null) : null };
@@ -134,14 +134,17 @@ class AdminTransactionUseCase {
     return { orderCode: numericCode, status: 'PAID', reconciled: Boolean(res.claimed), balanceAfter: res.balanceAfter, transaction: updatedTx?.toPublicJson ? updatedTx.toPublicJson() : updatedTx };
   }
 
-  _filterInMemory(items, { type, status, userId, search, range }) {
+  _filterInMemory(items, { type, status, userId, search, range, emailMap }) {
     let list = Array.isArray(items) ? [...items] : [];
     if (type) list = list.filter(t => String(t.type).toUpperCase() === type);
     if (status) list = list.filter(t => String(t.status).toUpperCase() === status);
     if (userId) list = list.filter(t => t.userId === userId);
     if (search) {
       const kw = String(search).trim().toLowerCase();
-      list = list.filter(t => String(t.id).toLowerCase().includes(kw) || String(t.description || '').toLowerCase().includes(kw) || String(t.orderCode || '').includes(kw));
+      list = list.filter(t => {
+        const userEmail = emailMap && t.userId ? String(emailMap.get(t.userId) || '').toLowerCase() : '';
+        return String(t.id).toLowerCase().includes(kw) || String(t.userId || '').toLowerCase().includes(kw) || userEmail.includes(kw) || String(t.description || '').toLowerCase().includes(kw) || String(t.voucherCode || '').toLowerCase().includes(kw) || String(t.orderCode || '').includes(kw);
+      });
     }
     if (range?.fromDate) list = list.filter(t => new Date(t.createdAt).getTime() >= range.fromDate.getTime());
     if (range?.toDate) list = list.filter(t => new Date(t.createdAt).getTime() <= range.toDate.getTime());

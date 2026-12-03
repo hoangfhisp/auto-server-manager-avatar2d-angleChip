@@ -21,7 +21,7 @@ const logger = LoggerFactory.getLogger('ProxyLifecycleCron');
  *     - If empty -> Mark EXPIRED and let proxy.vn auto-terminate (0 VND cost)
  */
 class ProxyLifecycleCron {
-  constructor({ proxyRepo, accountRepo, multiBotManager, proxyVnApiClient = null, sseEventBus = null, dbPool = null, mutex = null, settingRepo = null, proxyMigrationLogRepo = null }) {
+  constructor({ proxyRepo, accountRepo, multiBotManager, proxyVnApiClient = null, sseEventBus = null, dbPool = null, mutex = null, settingRepo = null, proxyMigrationLogRepo = null, billingUseCase = null }) {
     this.proxyRepo = proxyRepo;
     this.accountRepo = accountRepo;
     this.multiBotManager = multiBotManager;
@@ -31,31 +31,57 @@ class ProxyLifecycleCron {
     this.mutex = mutex || AsyncMutex.globalAllocationMutex || new AsyncMutex('proxy-lifecycle-cron');
     this.settingRepo = settingRepo;
     this.proxyMigrationLogRepo = proxyMigrationLogRepo;
+    this.billingUseCase = billingUseCase;
     this.timer = null;
     this.isRunning = false;
+  }
+
+  async _isProxyVnAutoEnabled() {
+    if (this.settingRepo && typeof this.settingRepo.get === 'function') {
+      try {
+        const val = await this.settingRepo.get('proxy_vn_enabled');
+        if (val !== null && val !== undefined && val !== '') {
+          const isOn = val === true || String(val).trim().toLowerCase() === 'true' || String(val).trim() === '1';
+          if (this.proxyVnApiClient) {
+            this.proxyVnApiClient.enabled = isOn;
+          }
+          return isOn;
+        }
+      } catch (e) {}
+    }
+    return Boolean(this.proxyVnApiClient && this.proxyVnApiClient.enabled);
   }
 
   setProxyVnApiClient(client) {
     this.proxyVnApiClient = client;
   }
 
+  setBillingUseCase(billingUseCase) {
+    this.billingUseCase = billingUseCase;
+  }
+
   start(intervalMs = 30 * 60 * 1000) {
-    if (this.timer) {
-      clearInterval(this.timer);
-    }
+    this.stop();
     // Run an initial check after 5 seconds
-    setTimeout(() => {
+    this.initialTimer = setTimeout(() => {
+      this.initialTimer = null;
       this.runCycle().catch(err => logger.error('Lỗi vòng quét ban đầu:', err));
     }, 5000);
+    if (this.initialTimer.unref) this.initialTimer.unref();
 
     this.timer = setInterval(() => {
       this.runCycle().catch(err => logger.error('Lỗi chu kỳ định kỳ:', err));
     }, intervalMs);
+    if (this.timer.unref) this.timer.unref();
 
     logger.info(`Đã kích hoạt Cronjob kiểm soát vòng đời Proxy & Waterfall Migration (Chu kỳ: ${Math.round(intervalMs / 60000)} phút).`);
   }
 
   stop() {
+    if (this.initialTimer) {
+      clearTimeout(this.initialTimer);
+      this.initialTimer = null;
+    }
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
@@ -70,6 +96,9 @@ class ProxyLifecycleCron {
         await this._phase2SyncDrainingStatus();
         await this._phase3WaterfallMigrationAndRenewal();
         await this._phase4ReclaimDirectIpBots();
+        if (this.billingUseCase && typeof this.billingUseCase.cleanupStalePendingPayOsOrders === 'function') {
+          await this.billingUseCase.cleanupStalePendingPayOsOrders({ maxAgeMinutes: 30 }).catch(() => {});
+        }
       } catch (err) {
         console.error('❌ [ProxyLifecycleCron] Ngoại lệ trong vòng quét:', err.message);
       } finally {
@@ -229,7 +258,13 @@ class ProxyLifecycleCron {
         continue;
       }
 
-      // TRƯỜNG HỢP B: Vẫn còn nick kẹt lại -> Gia hạn Proxy để duy trì bot của khách
+      // TRƯỜNG HỢP B: Vẫn còn nick kẹt lại -> Kiểm tra công tắc Proxy.vn trước khi gia hạn/mua thay thế
+      const autoProxyEnabled = await this._isProxyVnAutoEnabled();
+      if (!autoProxyEnabled) {
+        console.warn(`⏸️ [ProxyLifecycleCron] Proxy [${dyingProxy.name || dyingProxy.id}] còn ${stuckBots.length} nick kẹt hạn dài nhưng Tự Động Hóa Proxy.vn đang TẮT. Bỏ qua gia hạn/mua mới.`);
+        continue;
+      }
+
       let renewed = false;
       if (this.proxyVnApiClient && dyingProxy.externalId) {
         try {

@@ -165,8 +165,8 @@ class ResourceAllocationEngine {
     const candidateProxies = [];
 
     for (const p of allProxies) {
-      // Bỏ qua các proxy đã hết hạn hoặc chết hoàn toàn
-      if (p.status === 'EXPIRED' || p.isExpired) continue;
+      // Bỏ qua các proxy đã tắt hoạt động, hết hạn hoặc chết hoàn toàn
+      if (p.isActive === false || p.status === 'EXPIRED' || p.isExpired) continue;
       if (p.expiresAt && new Date(p.expiresAt).getTime() <= now + 2 * 3600 * 1000) continue; // Còn <= 2 giờ xem như sắp chết
 
       // Đếm số lượng nick đang gắn vào proxy này (CHỈ ĐẾM NICK CHƯA HỦY VÀ CÒN HẠN THUÊ HỢP ĐỒNG)
@@ -281,6 +281,22 @@ class ResourceAllocationEngine {
   async _autoPurchaseNewProxy() {
     if (!this.proxyVnApiClient) {
       console.warn('⚠️ [ResourceAllocationEngine] Chưa cấu hình ProxyVnApiClient, không thể mua proxy tự động.');
+      return null;
+    }
+
+    // Kiểm tra bắt buộc công tắc proxy_vn_enabled từ DB (nếu có) trước khi gọi API mua proxy
+    let autoEnabled = Boolean(this.proxyVnApiClient.enabled);
+    if (this.settingRepo && typeof this.settingRepo.get === 'function') {
+      try {
+        const dbFlag = await this.settingRepo.get('proxy_vn_enabled');
+        if (dbFlag !== null && dbFlag !== undefined && dbFlag !== '') {
+          autoEnabled = dbFlag === true || String(dbFlag).trim().toLowerCase() === 'true' || String(dbFlag).trim() === '1';
+          this.proxyVnApiClient.enabled = autoEnabled;
+        }
+      } catch (e) {}
+    }
+    if (!autoEnabled) {
+      console.warn('⏸️ [ResourceAllocationEngine] Tự động mua Proxy qua Proxy.vn đang TẮT. Không tự ý mua Proxy mới.');
       return null;
     }
 

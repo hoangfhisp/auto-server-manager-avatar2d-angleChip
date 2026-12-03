@@ -98,6 +98,15 @@ class MySqlVoucherRepository extends IVoucherRepository {
     return rows.map(r => this._mapRowToEntity(r));
   }
 
+  async countActive() {
+    const db = this._getDb();
+    const [row] = await db
+      .select({ total: sql`COUNT(*)` })
+      .from(vouchers)
+      .where(isNull(vouchers.deletedAt));
+    return Number(row?.total || 0);
+  }
+
   async save(voucher, connection = null) {
     const entity = voucher instanceof Voucher ? voucher : new Voucher(voucher);
     entity.validate();

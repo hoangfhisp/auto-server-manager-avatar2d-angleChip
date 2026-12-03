@@ -398,6 +398,40 @@ class AccountController {
     }
   }
 
+  async randomTestRms(req, res, sendJson, parseJsonBody) {
+    try {
+      const isActualAdmin = Boolean(req.user && String(req.user.role || '').toUpperCase() === 'ADMIN');
+      if (!isActualAdmin) {
+        throw new ForbiddenException('Chỉ quản trị viên mới có quyền thao tác trực tiếp với RMS game!');
+      }
+      const body = await parseJsonBody(req);
+      if (!body || !body.id) {
+        throw new BadRequestException('Thiếu ID tài khoản!');
+      }
+      const result = await this.accountService.randomTestRms(body.id, body.rounds || 5);
+      return sendJson(res, 200, ApiResponse.success(result, result.message || 'Kiểm thử RMS hoàn tất!'));
+    } catch (err) {
+      return this._sendError(res, sendJson, err);
+    }
+  }
+
+  async restoreOriginalRms(req, res, sendJson, parseJsonBody) {
+    try {
+      const isActualAdmin = Boolean(req.user && String(req.user.role || '').toUpperCase() === 'ADMIN');
+      if (!isActualAdmin) {
+        throw new ForbiddenException('Chỉ quản trị viên mới có quyền thao tác trực tiếp với RMS game!');
+      }
+      const body = await parseJsonBody(req);
+      if (!body || !body.id) {
+        throw new BadRequestException('Thiếu ID tài khoản!');
+      }
+      const result = await this.accountService.restoreOriginalRms(body.id);
+      return sendJson(res, 200, ApiResponse.success(result, result.message || 'Khôi phục RMS gốc thành công!'));
+    } catch (err) {
+      return this._sendError(res, sendJson, err);
+    }
+  }
+
   async getAccountLogs(req, res, sendJson) {
     try {
       const accountId = req.params?.id;

@@ -87,5 +87,15 @@ module.exports = function createAccountRoutes(accountController) {
     return accountController.fixRms(req, res, helpers.sendJson, helpers.parseJsonBody);
   });
 
+  router.post('/api/accounts/random-test-rms', (req, res, helpers) => {
+    if (!adminOnly(req, res, helpers)) return;
+    return accountController.randomTestRms(req, res, helpers.sendJson, helpers.parseJsonBody);
+  });
+
+  router.post('/api/accounts/restore-original-rms', (req, res, helpers) => {
+    if (!adminOnly(req, res, helpers)) return;
+    return accountController.restoreOriginalRms(req, res, helpers.sendJson, helpers.parseJsonBody);
+  });
+
   return router;
 };

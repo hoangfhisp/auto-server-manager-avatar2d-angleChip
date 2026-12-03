@@ -25,8 +25,27 @@ class AdminAllocationController {
 
   async getConfig(req, res, sendJson) {
     try {
-      const data = await this.manageAllocationUseCase.getAllocationConfig();
+      const scope = req.query?.scope || 'all';
+      const data = await this.manageAllocationUseCase.getAllocationConfig({ scope });
       return sendJson(res, 200, ApiResponse.success(data, 'Lấy cấu hình phân bổ thành công!'));
+    } catch (err) {
+      return this._sendError(res, sendJson, err);
+    }
+  }
+
+  async listVouchers(req, res, sendJson) {
+    try {
+      const data = await this.manageAllocationUseCase.listVouchers();
+      return sendJson(res, 200, ApiResponse.success(data, 'Lấy danh sách voucher thành công!'));
+    } catch (err) {
+      return this._sendError(res, sendJson, err);
+    }
+  }
+
+  async getVoucherCount(req, res, sendJson) {
+    try {
+      const data = await this.manageAllocationUseCase.getVoucherCount();
+      return sendJson(res, 200, ApiResponse.success(data, 'Lấy số lượng voucher thành công!'));
     } catch (err) {
       return this._sendError(res, sendJson, err);
     }
