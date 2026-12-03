@@ -77,7 +77,8 @@ async function createTestServer(customMocks = {}) {
 
       const req = http.request(url, {
         method,
-        headers: reqHeaders
+        headers: reqHeaders,
+        agent: false
       }, (res) => {
         let rawData = '';
         res.setEncoding('utf8');

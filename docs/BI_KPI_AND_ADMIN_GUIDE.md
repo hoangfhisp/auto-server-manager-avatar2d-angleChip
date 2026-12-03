@@ -17,5 +17,8 @@ All endpoints require `ADMIN` role and support `?from=YYYY-MM-DD&to=YYYY-MM-DD&g
 - **Users 360°**: `GET /api/admin/users`, `GET /api/admin/users/:id`, `PATCH /api/admin/users/:id/status` (supports `stopRunningBots`), `PATCH /api/admin/users/:id/role`, `POST /api/admin/users/:id/revoke-sessions`.
 - **Balance Adjustments**: `POST /api/billing/admin/adjust-balance` (ACID `FOR UPDATE`, `idempotencyKey`, `revealAdminIdentity`, `reason`).
 - **Transactions & PayOS**: `GET /api/admin/transactions`, `POST /api/admin/transactions/:orderCode/reconcile-payos`.
-- **Rentals**: `GET /api/admin/rentals`, `POST /api/admin/rentals/:id/extend`, `POST /api/admin/rentals/:id/force-cancel`.
+- **Rentals**: `GET /api/admin/rentals`, `GET /api/admin/rentals/:id/cancel-preview` (returns `planBasePrice` & `durationDiscounts`), `POST /api/admin/rentals/:id/extend` (supports `FREE`/`PLAN_PRICE`/`DISCOUNT_PERCENT`, Option A tiered `durationDiscounts`, and double-entry `TOPUP + RENEWAL` when `deductUserWallet = false`), `POST /api/admin/rentals/:id/force-cancel` (`PRO_RATA` with BE cancel fee, `FULL_REFUND` = 100% remaining `grossRefund` with 0% fee, `NO_REFUND`, `CUSTOM`).
+- **BI KPI & Chart Conventions**:
+  - `BiKpiGrid` User KPI displays `"Đã kích hoạt"` for `activeUsers` (`status = 'ACTIVE'`).
+  - `AdminOverviewView` Revenue Chart (UTC+7) plots 4 series (`Nạp Tiền Mặt`, `Thuê / Gia Hạn Bot`, `Hoàn Tiền`, `Doanh Thu Ròng`), formats Y-axis in VNĐ (`k`/`tr`), uses `index` tooltip interaction, and auto-switches to `bar` when only 1 time bucket is returned (e.g. `today`).
 - **Audit & Data Quality**: `GET /api/admin/audit-logs`, `GET /api/admin/proxy-migration-logs`, `GET /api/admin/data-quality`, `POST /api/admin/data-quality/run`.

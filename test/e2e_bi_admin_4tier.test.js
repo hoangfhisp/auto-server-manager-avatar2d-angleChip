@@ -1941,8 +1941,8 @@ describe('TIER 1 — Feature Coverage (50 Happy-Path Tests)', () => {
         createdAt: new Date('2026-11-10T06:00:00.000Z')
       }));
       await mocks.voucherRepo.save(new Voucher({ code: 'BIVIP', discountPercent: 10, usedCount: 2, maxUses: 10, isActive: true }));
-      await mocks.auditLogRepo.save({ actorId: adminUser.id, action: 'BALANCE_ADJUST', targetType: 'USER', targetId: user1.id, metadata: { amount: 10000 } });
-      await mocks.proxyMigrationLogRepo.save({ accountId: 'acc-d1', fromProxyId: 'p0', toProxyId: 'proxy_1', fromServerId: 0, toServerId: 0, reason: 'Waterfall' });
+      await mocks.auditLogRepo.save({ actorId: adminUser.id, action: 'BALANCE_ADJUST', targetType: 'USER', targetId: user1.id, metadata: { amount: 10000 }, createdAt: new Date('2026-11-10T07:00:00.000Z') });
+      await mocks.proxyMigrationLogRepo.save({ accountId: 'acc-d1', fromProxyId: 'p0', toProxyId: 'proxy_1', fromServerId: 0, toServerId: 0, reason: 'Waterfall', createdAt: new Date('2026-11-10T07:00:00.000Z') });
     });
 
     after(async () => {
