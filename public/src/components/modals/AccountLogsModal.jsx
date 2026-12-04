@@ -89,7 +89,7 @@ window.AccountLogsModal = function AccountLogsModal({ account, onClose, isAdmin 
               if (last && last.timestamp === newLog.timestamp && last.text === newLog.text) {
                 return prev;
               }
-              return [...prev.slice(-999), newLog];
+              return [...prev.slice(-299), newLog];
             });
           }
         } catch (err) { }

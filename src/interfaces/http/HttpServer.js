@@ -607,6 +607,11 @@ class HttpServer {
         if (startWatchdog) {
           this.rentalWatchdogTimer = setInterval(async () => {
             try {
+              const hasLocalRunning = this.multiBotManager?.runningBots?.size > 0;
+              const activeRegistryBots = this.multiBotManager?.processRegistry?.getActiveBots?.() || {};
+              if (!hasLocalRunning && Object.keys(activeRegistryBots).length === 0) {
+                return;
+              }
               const allAccs = await this.accountRepo.findAll();
               for (const acc of allAccs) {
                 if (acc.isRentalExpired()) {

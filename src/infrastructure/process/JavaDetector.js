@@ -55,6 +55,9 @@ class JavaDetector {
     // 4. Common system installation paths on Linux
     if (!isWindows) {
       const commonLinuxDirs = [
+        '/usr/lib/jvm/java-8-openjdk-amd64/bin',
+        '/usr/lib/jvm/java-1.8.0-openjdk/bin',
+        '/usr/lib/jvm/java-8-openjdk/bin',
         '/usr/bin',
         '/usr/local/bin',
         '/usr/lib/jvm/default-java/bin',
@@ -64,7 +67,6 @@ class JavaDetector {
         '/usr/lib/jvm/java-21-openjdk-amd64/bin',
         '/usr/lib/jvm/java-11-openjdk/bin',
         '/usr/lib/jvm/java-11-openjdk-amd64/bin',
-        '/usr/lib/jvm/java-1.8.0-openjdk/bin',
         '/usr/java/latest/bin',
         '/opt/java/bin'
       ];

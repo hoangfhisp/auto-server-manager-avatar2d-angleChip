@@ -33,7 +33,9 @@ const config = {
     isProd: env.isProd,
     appId: env.get('DEFAULT_APP_ID', 'avatar_main'),
     rmsMode: env.get('DEFAULT_RMS_MODE', 'file'),
-    maxMemoryMb: env.getNumber('DEFAULT_MAX_MEMORY', 256),
+    maxMemoryMb: env.getNumber('DEFAULT_MAX_MEMORY', 64),
+    botUltraLowThreads: env.getBoolean('BOT_ULTRA_LOW_THREADS', false),
+    singleWorkerMode: env.getBoolean('SINGLE_WORKER_MODE', false),
     loadedEnvFile: env.loadedEnvFile
   },
 
@@ -43,7 +45,7 @@ const config = {
     user: env.get('DB_USER', 'root'),
     password: env.get('DB_PASSWORD', ''),
     database: env.get('DB_NAME', 'avatar_2d_bot_manager'),
-    connectionLimit: env.getNumber('DB_CONNECTION_LIMIT', 10),
+    connectionLimit: env.getNumber('DB_CONNECTION_LIMIT', 6),
     waitForConnections: true,
     queueLimit: 0,
     charset: 'utf8mb4',

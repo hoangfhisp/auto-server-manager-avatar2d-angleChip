@@ -311,6 +311,8 @@ window.AppProvider = function AppProvider({ children }) {
     let isCancelled = false;
     let reconnectTimer = null;
     let botStatusTimer = null;
+    let logFlushTimer = null;
+    let pendingLogs = [];
 
     const connectSSE = async () => {
       if (isCancelled) return;
@@ -342,7 +344,16 @@ window.AppProvider = function AppProvider({ children }) {
       es.addEventListener('log', (e) => {
         try {
           const log = JSON.parse(e.data);
-          setLogs(prev => [...prev.slice(-999), log]);
+          pendingLogs.push(log);
+          if (!logFlushTimer) {
+            logFlushTimer = setTimeout(() => {
+              logFlushTimer = null;
+              if (pendingLogs.length === 0) return;
+              const batch = pendingLogs;
+              pendingLogs = [];
+              setLogs((prev) => [...prev, ...batch].slice(-300));
+            }, 150);
+          }
         } catch (err) { }
       });
 
@@ -421,6 +432,11 @@ window.AppProvider = function AppProvider({ children }) {
       });
 
       es.addEventListener('clear-logs', () => {
+        pendingLogs = [];
+        if (logFlushTimer) {
+          clearTimeout(logFlushTimer);
+          logFlushTimer = null;
+        }
         setLogs([]);
       });
 
@@ -455,8 +471,9 @@ window.AppProvider = function AppProvider({ children }) {
 
     connectSSE();
 
-    // Chỉ đồng bộ dự phòng 60s/lần vì hệ thống đã có Server-Sent Events (SSE) thời gian thực
+    // Chỉ đồng bộ dự phòng 60s/lần khi tab đang hiển thị (đã có SSE thời gian thực)
     const syncInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       fetchStatus();
       fetchAccounts();
     }, 60000);
@@ -478,6 +495,8 @@ window.AppProvider = function AppProvider({ children }) {
       isCancelled = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (botStatusTimer) clearTimeout(botStatusTimer);
+      if (logFlushTimer) clearTimeout(logFlushTimer);
+      pendingLogs = [];
       if (sseRef.current) {
         try { sseRef.current.close(); } catch (e) {}
         sseRef.current = null;

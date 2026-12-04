@@ -4,9 +4,9 @@
   "description": "Avatar Fish Bot Manager & Web Dashboard for cPanel Node.js",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
+    "start": "node --v8-pool-size=1 --max-old-space-size=192 server.js",
     "dev": "node -e \"process.env.NODE_ENV='development'; require('./server');\"",
-    "prod": "node -e \"process.env.NODE_ENV='production'; require('./server');\"",
+    "prod": "node --v8-pool-size=1 --max-old-space-size=192 -e \"process.env.NODE_ENV='production'; require('./server');\"",
     "test": "node --test test/**/*.test.js",
     "build:java": "node java-engine/build.js",
     "audit:rms": "node -e \"const ConfigRepo = require('./src/infrastructure/persistence/ConfigRepository'); const RmsAuditService = require('./src/application/services/RmsAuditService'); const auditor = new RmsAuditService(new ConfigRepo()); console.log(JSON.stringify(auditor.auditAllAccounts(), null, 2));\"",

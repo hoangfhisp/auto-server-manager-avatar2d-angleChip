@@ -14,6 +14,88 @@ public class AvatarHeadlessLauncher {
     private static volatile long lastLoginAttemptTime = 0;
     private static volatile String activeJarPath = "";
 
+    private static void handleStdinCommand(String cmdLine, String[] persistentAutoHolder, boolean[] isCurrentlyOnlineHolder) {
+        if (cmdLine == null) return;
+        cmdLine = cmdLine.trim();
+        if (cmdLine.isEmpty()) return;
+
+        if (cmdLine.startsWith("SETUP ")) {
+            String[] parts = cmdLine.split("\\s+");
+            int targetCoins = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
+            int upDays = parts.length > 2 ? Integer.parseInt(parts[2]) : 0;
+            AvatarModAdapter.applyUpThueSetup(targetCoins, upDays);
+        } else if (cmdLine.startsWith("FARM_SETTINGS ")) {
+            String jsonStr = cmdLine.substring(14).trim();
+            AvatarModAdapter.applyFarmSetup(jsonStr);
+        } else if (cmdLine.startsWith("DIAMOND_SETTINGS ")) {
+            String jsonStr = cmdLine.substring(17).trim();
+            AvatarModAdapter.applyDiamondSetup(jsonStr);
+        } else if (cmdLine.startsWith("FISH_SETTINGS ")) {
+            String jsonStr = cmdLine.substring(14).trim();
+            AvatarModAdapter.applyFishSetup(jsonStr);
+        } else if (cmdLine.startsWith("SELL_ORE_SETTINGS ") || cmdLine.startsWith("STONE_SETTINGS ")) {
+            String jsonStr = cmdLine.substring(cmdLine.indexOf(' ') + 1).trim();
+            AvatarModAdapter.applySellOreSetup(jsonStr);
+        } else if (cmdLine.startsWith("START_AUTO")) {
+            String[] parts = cmdLine.split("\\s+");
+            String autoType = parts.length > 1 ? parts[1] : "farm";
+            if (autoType != null && !autoType.trim().isEmpty()) {
+                persistentAutoHolder[0] = autoType.trim();
+            }
+            if (isCurrentlyOnlineHolder[0]) {
+                AvatarModAdapter.startAuto(autoType);
+            } else {
+                String friendly = AvatarModAdapter.getAutoFriendlyName(autoType);
+                System.out.println("⏳ [CHỜ VÀO GAME]: Đã ghi nhớ [" + friendly
+                        + "], bot sẽ tự động kích hoạt ngay khi vào game!");
+                System.out.println(
+                        "[AUTO_STATUS]: {\"isRunning\":true,\"status\":\"pending\",\"autoType\":\""
+                                + autoType + "\",\"message\":\"Đang chờ vào game để chạy " + friendly
+                                + "...\"}");
+            }
+        } else if (cmdLine.startsWith("STOP_AUTO")) {
+            String[] parts = cmdLine.split("\\s+");
+            String targetType = parts.length > 1 ? parts[1] : null;
+            if (targetType == null || "all".equalsIgnoreCase(targetType)
+                    || targetType.equalsIgnoreCase(persistentAutoHolder[0])) {
+                persistentAutoHolder[0] = null;
+            }
+            AvatarModAdapter.stopAuto(targetType);
+        } else if (cmdLine.equals("RESET_DATA") || cmdLine.equals("RESET")) {
+            AvatarModAdapter.resetUpThueData();
+        }
+    }
+
+    private static void pollStdinCommands(java.io.ByteArrayOutputStream lineBuf, String[] persistentAutoHolder, boolean[] isCurrentlyOnlineHolder) {
+        try {
+            java.io.InputStream in = System.in;
+            if (in == null) return;
+            while (in.available() > 0) {
+                int b = in.read();
+                if (b == -1) break;
+                if (b == '\n') {
+                    String line = new String(lineBuf.toByteArray(), "UTF-8");
+                    lineBuf.reset();
+                    handleStdinCommand(line, persistentAutoHolder, isCurrentlyOnlineHolder);
+                } else if (b != '\r') {
+                    lineBuf.write(b);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void sleepWithCommandPoll(long totalMs, java.io.ByteArrayOutputStream lineBuf, String[] persistentAutoHolder, boolean[] isCurrentlyOnlineHolder) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + totalMs;
+        while (true) {
+            pollStdinCommands(lineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
+            long remaining = deadline - System.currentTimeMillis();
+            if (remaining <= 0) break;
+            Thread.sleep(Math.min(200L, remaining));
+        }
+        pollStdinCommands(lineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
+    }
+
     public static void waitBeforeReconnect(long millis) {
         long deadline = System.currentTimeMillis() + millis;
         while (System.currentTimeMillis() < deadline) {
@@ -322,78 +404,15 @@ public class AvatarHeadlessLauncher {
                     + persistentAutoHolder[0] + "\",\"message\":\"Đang chờ vào game để chạy " + friendly + "...\"}");
         }
 
-        // 1. Thread nhận lệnh điều khiển thời gian thực từ Node.js (SETUP, RESET_DATA,
-        // START_AUTO, STOP_AUTO, ...)
-        Thread stdinThread = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    java.io.BufferedReader reader = new java.io.BufferedReader(
-                            new java.io.InputStreamReader(System.in, "UTF-8"));
-                    String cmdLine;
-                    while ((cmdLine = reader.readLine()) != null) {
-                        cmdLine = cmdLine.trim();
-                        if (cmdLine.startsWith("SETUP ")) {
-                            String[] parts = cmdLine.split("\\s+");
-                            int targetCoins = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
-                            int upDays = parts.length > 2 ? Integer.parseInt(parts[2]) : 0;
-                            AvatarModAdapter.applyUpThueSetup(targetCoins, upDays);
-                        } else if (cmdLine.startsWith("FARM_SETTINGS ")) {
-                            String jsonStr = cmdLine.substring(14).trim();
-                            AvatarModAdapter.applyFarmSetup(jsonStr);
-                        } else if (cmdLine.startsWith("DIAMOND_SETTINGS ")) {
-                            String jsonStr = cmdLine.substring(17).trim();
-                            AvatarModAdapter.applyDiamondSetup(jsonStr);
-                        } else if (cmdLine.startsWith("FISH_SETTINGS ")) {
-                            String jsonStr = cmdLine.substring(14).trim();
-                            AvatarModAdapter.applyFishSetup(jsonStr);
-                        } else if (cmdLine.startsWith("SELL_ORE_SETTINGS ") || cmdLine.startsWith("STONE_SETTINGS ")) {
-                            String jsonStr = cmdLine.substring(cmdLine.indexOf(' ') + 1).trim();
-                            AvatarModAdapter.applySellOreSetup(jsonStr);
-                        } else if (cmdLine.startsWith("START_AUTO")) {
-                            String[] parts = cmdLine.split("\\s+");
-                            String autoType = parts.length > 1 ? parts[1] : "farm";
-                            // Ghi nhớ auto chính để tự động bật lại sau khi reconnect/khởi động lại
-                            if (autoType != null && !autoType.trim().isEmpty()) {
-                                persistentAutoHolder[0] = autoType.trim();
-                            }
-                            if (isCurrentlyOnlineHolder[0]) {
-                                AvatarModAdapter.startAuto(autoType);
-                            } else {
-                                String friendly = AvatarModAdapter.getAutoFriendlyName(autoType);
-                                System.out.println("⏳ [CHỜ VÀO GAME]: Đã ghi nhớ [" + friendly
-                                        + "], bot sẽ tự động kích hoạt ngay khi vào game!");
-                                System.out.println(
-                                        "[AUTO_STATUS]: {\"isRunning\":true,\"status\":\"pending\",\"autoType\":\""
-                                                + autoType + "\",\"message\":\"Đang chờ vào game để chạy " + friendly
-                                                + "...\"}");
-                            }
-                        } else if (cmdLine.startsWith("STOP_AUTO")) {
-                            String[] parts = cmdLine.split("\\s+");
-                            String targetType = parts.length > 1 ? parts[1] : null;
-                            if (targetType == null || "all".equalsIgnoreCase(targetType)
-                                    || targetType.equalsIgnoreCase(persistentAutoHolder[0])) {
-                                persistentAutoHolder[0] = null;
-                            }
-                            AvatarModAdapter.stopAuto(targetType);
-                        } else if (cmdLine.equals("RESET_DATA") || cmdLine.equals("RESET")) {
-                            AvatarModAdapter.resetUpThueData();
-                        }
-                    }
-                } catch (Throwable ignored) {
-                }
-            }
-        });
-        stdinThread.setDaemon(true);
-        stdinThread.start();
+        final java.io.ByteArrayOutputStream stdinLineBuf = new java.io.ByteArrayOutputStream(256);
 
-        // 2. Thread giám sát và tự động đăng nhập / tự động kết nối lại 24/7
+        // 1. Thread giám sát và tự động đăng nhập / kết nối lại + thăm dò lệnh STDIN không cần thread riêng
         Thread supervisorThread = new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
                     System.out.println("[QUY TRÌNH] 1. Đang khởi động giả lập Avatar (chờ 8 giây)...");
-                    Thread.sleep(8000);
+                    sleepWithCommandPoll(8000L, stdinLineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
 
                     // Nạp cấu hình Farm, Diamond, Fish, SellOre vào game & RMS ngay khi giả lập tải
                     // xong
@@ -456,13 +475,14 @@ public class AvatarHeadlessLauncher {
                     syncFarmBaselineSilently();
 
                     boolean wasFarming = false;
+                    boolean didPostLoginGc = false;
 
                     // Vòng lặp giám sát liên tục 24/7
                     while (true) {
                         isCurrentlyOnlineHolder[0] = isCurrentlyOnline;
                         // Thăm dò Dialog nhanh & Snapshot sự kiện mỗi 250ms trong 10 chu kỳ = 2.5s
                         for (int subTick = 0; subTick < 10; subTick++) {
-                            Thread.sleep(250);
+                            sleepWithCommandPoll(250L, stdinLineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
 
                             // Xác định loại Auto đang hoạt động tại thời điểm này
                             AvatarModAdapter.AutoTaskInfo curTask = AvatarModAdapter.getActiveAutoTask();
@@ -931,6 +951,12 @@ public class AvatarHeadlessLauncher {
                         // ngược cày...)
                         AvatarModAdapter.PlayerStats stats = AvatarModAdapter.extractPlayerStats();
                         System.out.println("[PLAYER_STATS]: " + stats.toJson(lastLoginAttemptTime));
+                        if (isCurrentlyOnline && !didPostLoginGc && stats.avatarBase64 != null && !stats.avatarBase64.isEmpty()) {
+                            didPostLoginGc = true;
+                            System.gc();
+                        } else if (!isCurrentlyOnline) {
+                            didPostLoginGc = false;
+                        }
 
                         // 2.4.1. Kiểm tra trực tiếp biến số liệu nội bộ của Mod xem đã hoàn tất mục
                         // tiêu chưa

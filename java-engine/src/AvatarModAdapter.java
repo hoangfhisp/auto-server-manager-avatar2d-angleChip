@@ -2587,15 +2587,12 @@ public class AvatarModAdapter {
                     }
                 }
 
-                // Ảnh PNG tĩnh sắc nét nếu nhân vật không mặc đồ có hiệu ứng động
+                // Ảnh GIF tĩnh thuần Java nếu nhân vật không mặc đồ có hiệu ứng động (tránh nạp Java2D/ImageIO)
                 int[] f0 = frames.get(0);
-                java.awt.image.BufferedImage staticImg = new java.awt.image.BufferedImage(w, h,
-                        java.awt.image.BufferedImage.TYPE_INT_ARGB);
-                staticImg.setRGB(0, 0, w, h, f0, 0, w);
-                java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
-                javax.imageio.ImageIO.write(staticImg, "png", baos);
-                byte[] bytes = baos.toByteArray();
-                return "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(bytes);
+                byte[] staticGif = encodeMultiFrameGif(java.util.Collections.singletonList(f0), w, h, 0);
+                if (staticGif != null && staticGif.length > 0) {
+                    return "data:image/gif;base64," + java.util.Base64.getEncoder().encodeToString(staticGif);
+                }
             }
         } catch (Throwable ignored) {
         }

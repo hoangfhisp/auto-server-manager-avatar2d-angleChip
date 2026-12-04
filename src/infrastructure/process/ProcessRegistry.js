@@ -13,7 +13,46 @@ class ProcessRegistry {
     this.workspaceRoot = path.resolve(__dirname, '../../../');
     this.runtimeDir = runtimeDir || path.resolve(this.workspaceRoot, 'data/runtime');
     this.pidsFile = path.resolve(this.runtimeDir, 'pids.json');
+    this._cachedData = null;
+    this._cachedMtimeMs = 0;
+    this._flushTimer = null;
+    this._dirty = false;
     this.ensureDir();
+  }
+
+  _stripHeavyStats(stats) {
+    if (!stats || typeof stats !== 'object') return stats;
+    const clean = {};
+    for (const [k, v] of Object.entries(stats)) {
+      if (k === 'avatar') continue;
+      if (typeof v === 'string' && v.length > 512) continue;
+      clean[k] = v;
+    }
+    return clean;
+  }
+
+  _sanitizeUpdates(updates) {
+    if (!updates || typeof updates !== 'object') return updates;
+    if (!updates.stats) return updates;
+    return {
+      ...updates,
+      stats: this._stripHeavyStats(updates.stats)
+    };
+  }
+
+  _scheduleFlush() {
+    this._dirty = true;
+    if (this._flushTimer) return;
+    this._flushTimer = setTimeout(() => {
+      this._flushTimer = null;
+      if (this._dirty && this._cachedData) {
+        this._dirty = false;
+        this.writeRegistry(this._cachedData);
+      }
+    }, 2500);
+    if (this._flushTimer && typeof this._flushTimer.unref === 'function') {
+      this._flushTimer.unref();
+    }
   }
 
   ensureDir() {
@@ -77,11 +116,19 @@ class ProcessRegistry {
     this.ensureDir();
     try {
       if (!fs.existsSync(this.pidsFile)) {
+        this._cachedData = {};
+        this._cachedMtimeMs = 0;
         return {};
       }
+      const stat = fs.statSync(this.pidsFile);
+      if (this._cachedData && stat.mtimeMs && stat.mtimeMs === this._cachedMtimeMs) {
+        return { ...this._cachedData };
+      }
       const raw = fs.readFileSync(this.pidsFile, 'utf8');
-      if (!raw.trim()) return {};
-      return JSON.parse(raw);
+      const parsed = raw.trim() ? JSON.parse(raw) : {};
+      this._cachedData = parsed;
+      this._cachedMtimeMs = stat.mtimeMs || Date.now();
+      return { ...parsed };
     } catch (e) {
       return {};
     }
@@ -89,14 +136,27 @@ class ProcessRegistry {
 
   writeRegistry(data) {
     this.ensureDir();
+    this._cachedData = data;
+    this._dirty = false;
+    if (this._flushTimer) {
+      clearTimeout(this._flushTimer);
+      this._flushTimer = null;
+    }
+    const serialized = JSON.stringify(data);
     try {
       const tempFile = `${this.pidsFile}.${process.pid}.${Date.now()}.tmp`;
-      fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf8');
+      fs.writeFileSync(tempFile, serialized, 'utf8');
       fs.renameSync(tempFile, this.pidsFile);
+      try {
+        this._cachedMtimeMs = fs.statSync(this.pidsFile).mtimeMs;
+      } catch (_) {}
       return true;
     } catch (e) {
       try {
-        fs.writeFileSync(this.pidsFile, JSON.stringify(data, null, 2), 'utf8');
+        fs.writeFileSync(this.pidsFile, serialized, 'utf8');
+        try {
+          this._cachedMtimeMs = fs.statSync(this.pidsFile).mtimeMs;
+        } catch (_) {}
         return true;
       } catch (e2) {
         console.error('[ProcessRegistry] Error writing registry:', e2.message);
@@ -152,7 +212,7 @@ class ProcessRegistry {
       workerPid: process.pid,
       startTime: info.startTime || Date.now(),
       running: true,
-      stats: info.stats || {},
+      stats: this._stripHeavyStats(info.stats || {}),
       accountState: info.accountState || { state: 'idle', message: 'Đang khởi chạy...' },
       autoState: info.autoState || { isRunning: false, autoType: null, status: 'idle', message: '' },
       lastUpdate: Date.now()
@@ -162,14 +222,17 @@ class ProcessRegistry {
 
   update(accountId, updates) {
     if (!accountId) return;
-    const data = this.readRegistry();
+    const data = this._cachedData ? { ...this._cachedData } : this.readRegistry();
     if (!data[accountId]) return;
+    const cleanUpdates = this._sanitizeUpdates(updates);
     data[accountId] = {
       ...data[accountId],
-      ...updates,
+      ...cleanUpdates,
+      ...(cleanUpdates.stats ? { stats: { ...(data[accountId].stats || {}), ...cleanUpdates.stats } } : {}),
       lastUpdate: Date.now()
     };
-    this.writeRegistry(data);
+    this._cachedData = data;
+    this._scheduleFlush();
   }
 
   unregister(accountId) {
