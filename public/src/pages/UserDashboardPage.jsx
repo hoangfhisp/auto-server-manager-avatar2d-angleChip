@@ -936,6 +936,7 @@ window.UserDashboardPage = function UserDashboardPage() {
         <window.AccountSetupModal
           account={userAccounts.find(a => a.id === setupModal.account?.id) || setupModal.account}
           allAccounts={userAccounts}
+          files={files}
           initialFeature={setupModal.activeTab}
           onClose={closeSetupModal}
           onAccountUpdated={fetchAccounts}

@@ -1007,6 +1007,8 @@ window.DashboardPage = function DashboardPage() {
         <window.AccountSetupModal
           account={accounts.find(a => a.id === setupModal.account?.id) || setupModal.account}
           allAccounts={accounts}
+          files={files}
+          activeFile={activeFile}
           initialFeature={setupModal.activeTab}
           onClose={() => setSetupModal({ open: false, account: null, activeTab: 'upThue' })}
           onAccountUpdated={fetchAccounts}

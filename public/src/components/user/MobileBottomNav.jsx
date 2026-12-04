@@ -37,10 +37,16 @@ window.MobileBottomNav = function MobileBottomNav({
     ? customTabs
     : DEFAULT_USER_TABS;
   const avatarChar = currentUserEmail ? String(currentUserEmail).trim()[0]?.toUpperCase() : '';
+  const activeIndex = Math.max(0, tabs.findIndex((t) => t.id === activeTab));
 
   return (
     <nav className="mobile-bottom-nav" aria-label="Thanh điều hướng di động">
-      <div className="mobile-nav-pill-container">
+      <div
+        className="mobile-nav-pill-container"
+        data-count={tabs.length}
+        data-active-index={activeIndex}
+      >
+        <span className="mobile-nav-glass-indicator" aria-hidden="true" />
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
           const showAvatar = tab.id === 'account' && avatarChar;
@@ -51,6 +57,7 @@ window.MobileBottomNav = function MobileBottomNav({
               className={`mobile-nav-item ${isActive ? 'active' : ''}`}
               onClick={() => onSelectTab && onSelectTab(tab.id)}
               aria-label={tab.label}
+              aria-current={isActive ? 'page' : undefined}
               title={tab.label}
             >
               <div className="mobile-nav-icon-wrap">
@@ -61,7 +68,6 @@ window.MobileBottomNav = function MobileBottomNav({
                 )}
               </div>
               <span className="mobile-nav-label">{tab.label}</span>
-              {isActive && <span className="mobile-nav-active-dot" />}
             </button>
           );
         })}

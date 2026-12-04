@@ -3592,3 +3592,218 @@ select.rms-rounds-select {
   margin-bottom: 8px;
   opacity: 0.6;
 }
+
+/* ==========================================================================
+   RENTAL SETUP UNIFIED FOOTER & COPY SETTINGS MODAL
+   ========================================================================== */
+.rental-setup-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.rental-setup-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.copy-settings-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.rental-setup-footer .btn,
+.copy-settings-footer .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.rental-setup-alert,
+.copy-settings-alert {
+  margin-bottom: 12px;
+}
+
+.copy-settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.copy-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.copy-settings-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.copy-settings-toggle-all {
+  flex-shrink: 0;
+}
+
+.copy-settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.copy-settings-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: var(--radius-sm);
+  background: var(--glass-matrix-bg);
+  border: 1px solid var(--glass-border-subtle);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.copy-settings-item:hover {
+  border-color: var(--glass-border);
+}
+
+.copy-settings-item.is-checked {
+  border-color: rgba(10, 132, 255, 0.45);
+  background: rgba(10, 132, 255, 0.08);
+}
+
+.copy-settings-item input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  accent-color: var(--apple-blue);
+  cursor: pointer;
+}
+
+.copy-settings-item-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border-subtle);
+  flex-shrink: 0;
+}
+
+.copy-settings-item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.copy-settings-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.copy-settings-item-top strong {
+  font-size: 0.84rem;
+  color: var(--text-primary);
+}
+
+.copy-settings-item-desc {
+  font-size: 0.74rem;
+  color: var(--text-tertiary);
+  line-height: 1.35;
+}
+
+.copy-settings-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: var(--glass-bg);
+  color: var(--text-tertiary);
+  border: 1px solid var(--glass-border-subtle);
+}
+
+.copy-settings-status-pill.is-custom {
+  color: var(--apple-green);
+  background: rgba(48, 209, 88, 0.12);
+  border-color: rgba(48, 209, 88, 0.28);
+}
+
+.copy-settings-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 26px 16px;
+  border-radius: var(--radius-md);
+  background: var(--glass-matrix-bg);
+  border: 1px dashed var(--glass-border);
+}
+
+.copy-settings-empty strong {
+  font-size: 0.88rem;
+  color: var(--text-primary);
+}
+
+.copy-settings-empty span {
+  font-size: 0.78rem;
+  color: var(--text-tertiary);
+}
+
+.dropdown-divider-glass {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--glass-border-subtle);
+}
+
+.dropdown-item-glass.dropdown-item-copy {
+  color: var(--apple-blue);
+}
+
+@media (max-width: 768px) {
+  .rental-setup-footer,
+  .copy-settings-footer {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .rental-setup-footer-right {
+    gap: 8px;
+    flex: 1;
+    justify-content: flex-end;
+  }
+  .rental-setup-footer > .btn,
+  .rental-setup-footer-right .btn,
+  .copy-settings-footer .btn {
+    min-height: 44px;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .copy-settings-footer .btn {
+    flex: 1;
+  }
+  .copy-settings-item {
+    min-height: 44px;
+  }
+}

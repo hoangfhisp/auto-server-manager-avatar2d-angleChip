@@ -231,6 +231,10 @@ window.AccountActions = function AccountActions({
                 <window.Icon name="rock" size={14} /> Cài Đặt Auto Bán đá
               </button>
             )}
+            <div className="dropdown-divider-glass" />
+            <button className="dropdown-item-glass dropdown-item-copy" onClick={() => handleSelectFeature('copy')}>
+              <window.Icon name="copy" size={14} /> Sao Chép Cài Đặt
+            </button>
           </div>
         )}
       </div>

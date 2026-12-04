@@ -29,29 +29,6 @@ window.SellOreSetupModal = function SellOreSetupModal({
     ...(account.sellOreSettings || {})
   });
 
-  const currentUser = window.ApiClient?.getCurrentUser ? window.ApiClient.getCurrentUser() : null;
-  const isAdmin = currentUser && String(currentUser.role || '').toLowerCase() === 'admin';
-
-  const accountList = (allAccounts && allAccounts.length > 0) ? allAccounts : (accounts || []);
-  const otherAccounts = accountList
-    .filter(a => a && a.id !== account.id)
-    .filter(a => {
-      if (isAdmin && !account.isUserView) return true;
-      if (account.userId && a.userId) return a.userId === account.userId;
-      return true;
-    });
-  const [copyFromId, setCopyFromId] = useSellOreState(otherAccounts.length > 0 ? otherAccounts[0].id : '');
-
-  React.useEffect(() => {
-    if (otherAccounts.length > 0) {
-      if (!copyFromId || !otherAccounts.some(a => a.id === copyFromId)) {
-        setCopyFromId(otherAccounts[0].id);
-      }
-    } else {
-      setCopyFromId('');
-    }
-  }, [allAccounts, accounts, account.id]);
-
   const [isSubmitting, setIsSubmitting] = useSellOreState(false);
   const [feedback, setFeedback] = useSellOreState(null);
 
@@ -97,18 +74,6 @@ window.SellOreSetupModal = function SellOreSetupModal({
     }
   };
 
-  const handleCopyFromOther = () => {
-    if (!copyFromId) return;
-    const sourceAcc = accountList.find(a => a.id === copyFromId);
-    if (sourceAcc && sourceAcc.sellOreSettings) {
-      setSellOreState({ ...defaultSellOre, ...sourceAcc.sellOreSettings });
-      showFeedback(`Đã sao chép cấu hình Auto Bán Đá từ [${sourceAcc.username}]!`, 'success');
-    } else if (sourceAcc) {
-      setSellOreState({ ...defaultSellOre });
-      showFeedback(`Đã nạp cấu hình mặc định từ [${sourceAcc.username}]!`, 'success');
-    }
-  };
-
   return (
     <window.ModalBase
       title={`Cài Đặt Auto Bán đá: ${account.username}`}
@@ -142,37 +107,6 @@ window.SellOreSetupModal = function SellOreSetupModal({
       )}
 
       <form onSubmit={handleSaveSellOre} className="modal-form-stack">
-        {/* Toolbar: Copy from other */}
-        {otherAccounts.length > 0 && (
-          <div className="farm-copy-bar">
-            <div style={{ fontSize: '0.82rem', color: 'var(--apple-orange)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <window.Icon name="copy" size={14} />
-              <strong>Sao Chép Cài Đặt Từ Nick Khác:</strong>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, justifyContent: 'flex-end', minWidth: '240px' }}>
-              <div style={{ flex: 1, maxWidth: '240px' }}>
-                <window.CustomSelect
-                  compact={true}
-                  value={copyFromId}
-                  onChange={(val) => setCopyFromId(val)}
-                  options={otherAccounts.map(a => ({
-                    value: a.id,
-                    label: `${a.username} (${a.serverName || 'Hoàn Mỹ'})`
-                  }))}
-                />
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm btn-secondary"
-                onClick={handleCopyFromOther}
-                title="Sao chép cài đặt"
-              >
-                <window.Icon name="download" size={12} /> Sao Chép
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* Section 1: Thời Gian & Quãng Nghỉ */}
         <div className="farm-section-card">
           <div className="farm-sec-header">
