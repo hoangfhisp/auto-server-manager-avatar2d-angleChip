@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const JavaDetector = require('../src/infrastructure/process/JavaDetector');
 const JreManager = require('../src/infrastructure/process/JreManager');
 
@@ -39,11 +39,12 @@ async function main() {
 
   const classpath = [EMULATOR_JAR, BIN_DIR].join(path.delimiter);
 
-  // Tương thích đa phiên bản: JDK 8 hỗ trợ -source 1.8 -target 1.8, còn JDK >= 9 hỗ trợ --release 8
+  // Tương thích đa phiên bản: JDK 8 ghi -version ra stderr và dùng -source/-target 1.8, JDK >= 9 hỗ trợ --release 8
   let args = [];
   try {
-    const versionOutput = execFileSync(javacBin, ['-version'], { encoding: 'utf8' }) || '';
-    if (versionOutput.includes('1.8') || versionOutput.includes(' 8.')) {
+    const verRes = spawnSync(javacBin, ['-version'], { encoding: 'utf8' });
+    const versionOutput = `${verRes.stdout || ''} ${verRes.stderr || ''}`;
+    if (versionOutput.includes('1.8') || /\b8\./.test(versionOutput) || !versionOutput.trim()) {
       args = ['-source', '1.8', '-target', '1.8', '-encoding', 'UTF-8', '-d', BIN_DIR, '-cp', classpath, ...srcs];
     } else {
       args = ['--release', '8', '-encoding', 'UTF-8', '-d', BIN_DIR, '-cp', classpath, ...srcs];

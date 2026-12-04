@@ -2587,15 +2587,12 @@ public class AvatarModAdapter {
                     }
                 }
 
-                // Ảnh PNG tĩnh sắc nét nếu nhân vật không mặc đồ có hiệu ứng động
+                // Ảnh GIF tĩnh thuần Java nếu nhân vật không mặc đồ có hiệu ứng động (tránh nạp Java2D/ImageIO)
                 int[] f0 = frames.get(0);
-                java.awt.image.BufferedImage staticImg = new java.awt.image.BufferedImage(w, h,
-                        java.awt.image.BufferedImage.TYPE_INT_ARGB);
-                staticImg.setRGB(0, 0, w, h, f0, 0, w);
-                java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
-                javax.imageio.ImageIO.write(staticImg, "png", baos);
-                byte[] bytes = baos.toByteArray();
-                return "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(bytes);
+                byte[] staticGif = encodeMultiFrameGif(java.util.Collections.singletonList(f0), w, h, 0);
+                if (staticGif != null && staticGif.length > 0) {
+                    return "data:image/gif;base64," + java.util.Base64.getEncoder().encodeToString(staticGif);
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -2713,9 +2710,9 @@ public class AvatarModAdapter {
         try {
             java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
 
-            // 1. Thu thập bảng màu Palette hợp nhất (Transparent index = 0)
+            // 1. Thu thập bảng màu Palette hợp nhất (Transparent index = 0 dùng sentinel -1 để không đè lên màu đen 0x000000)
             java.util.LinkedHashMap<Integer, Integer> colorMap = new java.util.LinkedHashMap<Integer, Integer>();
-            colorMap.put(0x00000000, 0);
+            colorMap.put(-1, 0);
 
             for (int[] frameRgb : frames) {
                 for (int c : frameRgb) {
@@ -2744,7 +2741,7 @@ public class AvatarModAdapter {
             for (java.util.Map.Entry<Integer, Integer> entry : colorMap.entrySet()) {
                 int idx = entry.getValue();
                 if (idx < paletteSize) {
-                    int rgb = entry.getKey();
+                    int rgb = entry.getKey() < 0 ? 0 : entry.getKey();
                     palette[idx][0] = (rgb >> 16) & 0xFF;
                     palette[idx][1] = (rgb >> 8) & 0xFF;
                     palette[idx][2] = rgb & 0xFF;

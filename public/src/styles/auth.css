@@ -574,6 +574,58 @@ input[type="password"]::-webkit-credentials-auto-fill-button {
   text-decoration: none;
 }
 
+/* OTP Spam Folder Hint */
+.auth-spam-hint {
+  margin: -6px 0 12px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--apple-red);
+  text-align: center;
+}
+
+.auth-spam-link {
+  color: var(--apple-red);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  transition: opacity var(--transition-fast);
+}
+
+.auth-spam-link:hover {
+  opacity: 0.8;
+}
+
+.auth-resend-wrapper {
+  margin-top: 4px;
+  margin-bottom: 18px;
+  text-align: center;
+}
+
+.auth-resend-countdown {
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+.auth-link-btn {
+  background: none;
+  border: none;
+  color: var(--apple-blue);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 4px 8px;
+  transition: var(--transition-fast);
+}
+
+.auth-link-btn:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.auth-link-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 /* Spinner Animation */
 .auth-spinner {
   width: 18px;

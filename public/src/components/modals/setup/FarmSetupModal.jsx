@@ -47,29 +47,6 @@ window.FarmSetupModal = function FarmSetupModal({
     ...(account.farmSettings || {})
   });
 
-  const currentUser = window.ApiClient?.getCurrentUser ? window.ApiClient.getCurrentUser() : null;
-  const isAdmin = currentUser && String(currentUser.role || '').toLowerCase() === 'admin';
-
-  const accountList = (allAccounts && allAccounts.length > 0) ? allAccounts : (accounts || []);
-  const otherAccounts = accountList
-    .filter(a => a && a.id !== account.id)
-    .filter(a => {
-      if (isAdmin && !account.isUserView) return true;
-      if (account.userId && a.userId) return a.userId === account.userId;
-      return true;
-    });
-  const [copyFromId, setCopyFromId] = useFarmState(otherAccounts.length > 0 ? otherAccounts[0].id : '');
-
-  React.useEffect(() => {
-    if (otherAccounts.length > 0) {
-      if (!copyFromId || !otherAccounts.some(a => a.id === copyFromId)) {
-        setCopyFromId(otherAccounts[0].id);
-      }
-    } else {
-      setCopyFromId('');
-    }
-  }, [allAccounts, accounts, account.id]);
-
   const [catalogTarget, setCatalogTarget] = useFarmState(null); // { field, label, category }
   const [isSubmitting, setIsSubmitting] = useFarmState(false);
   const [feedback, setFeedback] = useFarmState(null);
@@ -102,18 +79,6 @@ window.FarmSetupModal = function FarmSetupModal({
       showFeedback('Lỗi: ' + err.message, 'error');
     } finally {
       setIsSubmitting(false);
-    }
-  };
-
-  const handleCopyFromOther = () => {
-    if (!copyFromId) return;
-    const sourceAcc = (allAccounts || []).find(a => a.id === copyFromId);
-    if (sourceAcc && sourceAcc.farmSettings) {
-      setFarmState({ ...defaultFarm, ...sourceAcc.farmSettings });
-      showFeedback(`Đã sao chép cấu hình Auto Farm từ [${sourceAcc.username}]!`, 'success');
-    } else if (sourceAcc) {
-      setFarmState({ ...defaultFarm });
-      showFeedback(`Đã nạp cấu hình mặc định từ [${sourceAcc.username}]!`, 'success');
     }
   };
 
@@ -230,38 +195,6 @@ window.FarmSetupModal = function FarmSetupModal({
       )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-        {/* Toolbar: Sao Chép Cài Đặt Từ Nick Khác */}
-        {otherAccounts.length > 0 && (
-          <div className="farm-copy-bar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', background: 'rgba(56, 189, 248, 0.08)', borderRadius: 'var(--radius-sm)', border: '1px dashed rgba(56, 189, 248, 0.3)', gap: '10px', flexWrap: 'wrap' }}>
-            <div style={{ fontSize: '0.82rem', color: 'var(--apple-blue)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <window.Icon name="copy" size={14} />
-              <strong>Sao Chép Cài Đặt Từ Nick Khác:</strong>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, justifyContent: 'flex-end', minWidth: '240px' }}>
-              <div style={{ flex: 1, maxWidth: '240px' }}>
-                <window.CustomSelect
-                  compact={true}
-                  value={copyFromId}
-                  onChange={(val) => setCopyFromId(val)}
-                  options={otherAccounts.map(a => ({
-                    value: a.id,
-                    label: `${a.username} (${a.serverName || 'Hoàn Mỹ'})`
-                  }))}
-                />
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm btn-secondary"
-                onClick={handleCopyFromOther}
-                title="Sao chép cài đặt"
-                style={{ gap: '4px' }}
-              >
-                <window.Icon name="download" size={12} /> Sao Chép
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* 1, 2 & 3: Cơ Chế Auto & Bổ Sung Giống */}
         <div className="farm-section-card" style={{ background: 'var(--glass-matrix-bg)', border: '1px solid var(--glass-border-subtle)', borderRadius: 'var(--radius-md)', padding: '14px 16px' }}>
           <div className="farm-sec-header" style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--apple-blue)', display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '12px' }}>

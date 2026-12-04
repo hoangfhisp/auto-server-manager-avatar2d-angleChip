@@ -118,25 +118,40 @@ class SingleBotProcess extends EventEmitter {
 
   buildArgs(javaBin) {
     const args = [];
-    const memoryMb = parseInt(this.globalConfig.maxMemoryMb || 48, 10);
+    const memoryMb = parseInt(this.globalConfig.maxMemoryMb || 64, 10);
+    const ultraLowThreads = Boolean(this.globalConfig.botUltraLowThreads || process.env.BOT_ULTRA_LOW_THREADS === 'true');
 
     // =========================================================================
-    // TỐI ƯU HÓA SIÊU CẤP CHO JAVA 8 & MÔI TRƯỜNG SHARED HOSTING (CPANEL NPROC)
-    // 1. Tối ưu RAM: Khởi đầu 12MB, trần tối đa 48MB (đủ dư dả cho map nông trại/câu cá)
-    //    Giảm CodeCache xuống 8M và thread stack xuống 160k để giảm tải Virtual Memory.
-    // 2. Tối ưu Luồng (Threads): Ép Client mode, GC đơn luồng, 1 JIT compiler thread,
-    //    chặn JVM tự bung thread pool theo số core vật lý (30 cores -> ép về 1).
+    // TỐI ƯU HÓA CHO LINUX CPANEL (LVE/NPROC), VPS & WINDOWS (JDK 8 / JDK 17)
+    // 1. Tối ưu RAM: Khởi đầu 8MB, trần mặc định 64MB, ép Min/MaxHeapFreeRatio trả RAM về OS,
+    //    nén Metaspace & CompressedClassSpaceSize (mặc định HotSpot giữ 1GB Virtual Mem).
+    // 2. Tối ưu Luồng (Threads): SerialGC đơn luồng, ActiveProcessorCount=1, tối đa 1 JIT thread
+    //    (hoặc -Xint cắt hẳn JIT thread nếu bật BOT_ULTRA_LOW_THREADS=true).
     // =========================================================================
+    args.push('-XX:+IgnoreUnrecognizedVMOptions');
     args.push(`-Xmx${memoryMb}M`);
-    args.push('-Xms12M');
+    args.push('-Xms8M');
     args.push('-Xss160k');
     args.push('-client');
     args.push('-XX:+UseSerialGC');
-    args.push('-XX:TieredStopAtLevel=1');
-    args.push('-XX:CICompilerCount=1');
+    args.push('-XX:-UseBiasedLocking');
+    args.push('-XX:MetaspaceSize=10M');
+    args.push('-XX:MaxMetaspaceSize=28M');
+    args.push('-XX:CompressedClassSpaceSize=8M');
+    args.push('-XX:MinHeapFreeRatio=10');
+    args.push('-XX:MaxHeapFreeRatio=25');
+    args.push('-XX:-UsePerfData');
     args.push('-XX:ActiveProcessorCount=1');
     args.push('-Djava.util.concurrent.ForkJoinPool.common.parallelism=1');
-    args.push('-XX:ReservedCodeCacheSize=8M');
+
+    if (ultraLowThreads) {
+      args.push('-Xint');
+    } else {
+      args.push('-XX:TieredStopAtLevel=1');
+      args.push('-XX:CICompilerCount=1');
+      args.push('-XX:InitialCodeCacheSize=1M');
+      args.push('-XX:ReservedCodeCacheSize=4M');
+    }
 
     // Tắt triệt để toàn bộ Graphic AWT/2D pipeline không dùng trong chế độ Headless
     args.push('-Djava.awt.headless=true');
@@ -329,6 +344,7 @@ class SingleBotProcess extends EventEmitter {
         detached: process.platform !== 'win32',
         env: {
           ...process.env,
+          MALLOC_ARENA_MAX: process.env.MALLOC_ARENA_MAX || '2',
           JAVA_TOOL_OPTIONS: '-Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8',
           AVATAR_USER: this.account.username || '',
           AVATAR_PASS: this.account.password || ''
@@ -527,7 +543,8 @@ class SingleBotProcess extends EventEmitter {
           ...this.playerStats,
           ...parsed.statsUpdate
         };
-        this.emit('stats', { accountId: this.account.id, stats: this.playerStats });
+        // Emit only delta statsUpdate so SSE & IPC do not re-broadcast heavy base64 avatar strings on every tick
+        this.emit('stats', { accountId: this.account.id, stats: parsed.statsUpdate });
       }
 
       if (parsed.eventStatusUpdate) {

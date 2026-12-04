@@ -412,7 +412,7 @@ class DatabaseMigrator {
           activeFileId: config?.activeFileId || 'file_1',
           autoRestart: config?.autoRestart !== false,
           autoStart: config?.autoStart !== false,
-          maxMemoryMb: config?.maxMemoryMb || 256
+          maxMemoryMb: config?.maxMemoryMb || 64
         };
 
         for (const [k, v] of Object.entries(initialSettings)) {

@@ -23,10 +23,12 @@ class CrossProcessBus extends EventEmitter {
     this.pollInterval = null;
     this.seenEventIds = new Set();
     this.seenCommandIds = new Set();
-    this.maxMemoryLogs = 500;
+    this.maxMemoryLogs = 250;
     this.localLogCache = [];
-    this.maxAccountLogs = 1000;
+    this.maxAccountLogs = 200;
+    this.maxTrackedAccounts = 120;
     this.accountLogsMap = new Map();
+    this.singleWorkerMode = Boolean(process.env.SINGLE_WORKER_MODE === 'true');
 
     this.ensureDir();
     this.initOffsets();
@@ -88,11 +90,16 @@ class CrossProcessBus extends EventEmitter {
   }
 
   startWatcher() {
-    // Fast polling (80ms) ensures near-instant UI log and event sync
+    if (this.singleWorkerMode) {
+      this.fileWatchers = [];
+      return;
+    }
+
+    // Fallback polling at 1500ms while fs.watch handles instant cross-worker wakeups
     this.pollInterval = setInterval(() => {
       this.pollNewEvents();
       this.pollNewCommands();
-    }, 80);
+    }, 1500);
     if (this.pollInterval && this.pollInterval.unref) {
       this.pollInterval.unref();
     }
@@ -153,6 +160,10 @@ class CrossProcessBus extends EventEmitter {
       this.seenEventIds = new Set(arr.slice(-1000));
     }
 
+    if (this.singleWorkerMode) {
+      return;
+    }
+
     try {
       fs.appendFileSync(this.eventsFile, JSON.stringify(eventRecord) + '\n', 'utf8');
       this.checkRotateEventsFile();
@@ -183,10 +194,16 @@ class CrossProcessBus extends EventEmitter {
       this.localLogCache.shift();
     }
 
-    // 2. Dedicated In-Memory Ring Buffer per Account (up to 1,000 logs)
+    // 2. Dedicated In-Memory Ring Buffer per Account (capped at 200 logs & 120 accounts)
     const accKey = formatted.accountId ? String(formatted.accountId) : (formatted.username ? String(formatted.username) : null);
     if (accKey) {
       if (!this.accountLogsMap.has(accKey)) {
+        if (this.accountLogsMap.size >= this.maxTrackedAccounts) {
+          const oldestKey = this.accountLogsMap.keys().next().value;
+          if (oldestKey !== undefined) {
+            this.accountLogsMap.delete(oldestKey);
+          }
+        }
         this.accountLogsMap.set(accKey, []);
       }
       const accLogs = this.accountLogsMap.get(accKey);

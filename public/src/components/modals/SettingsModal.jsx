@@ -8,7 +8,7 @@ window.SettingsModal = function SettingsModal({ config, theme = 'dark', setTheme
   const [appId, setAppId] = useSettingsModalState(config?.appId || 'avatar_main');
   const [port, setPort] = useSettingsModalState(config?.port || 3001);
   const [rmsMode, setRmsMode] = useSettingsModalState(config?.rmsMode || 'file');
-  const [maxMemory, setMaxMemory] = useSettingsModalState(config?.maxMemoryMb || 256);
+  const [maxMemory, setMaxMemory] = useSettingsModalState(config?.maxMemoryMb || 64);
   const [maxUploadJarSize, setMaxUploadJarSize] = useSettingsModalState(config?.maxUploadJarSizeMb || 10);
   const [autoRestart, setAutoRestart] = useSettingsModalState(Boolean(config?.autoRestart));
   const [autoStart, setAutoStart] = useSettingsModalState(Boolean(config?.autoStart));
@@ -58,7 +58,7 @@ window.SettingsModal = function SettingsModal({ config, theme = 'dark', setTheme
       appId: appId.trim(),
       port: portNum || 3001,
       rmsMode,
-      maxMemoryMb: memNum || 512,
+      maxMemoryMb: memNum || 64,
       maxUploadJarSizeMb: uploadNum || 10,
       autoRestart,
       autoStart
@@ -192,7 +192,7 @@ window.SettingsModal = function SettingsModal({ config, theme = 'dark', setTheme
                 setMaxMemory(e.target.value);
                 clearFieldError('maxMemory');
               }}
-              min="64"
+              min="32"
               max="8192"
             />
             {fieldErrors.maxMemory && (

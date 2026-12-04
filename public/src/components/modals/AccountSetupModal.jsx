@@ -10,6 +10,8 @@ window.AccountSetupModal = function AccountSetupModal({
   account,
   allAccounts = [],
   accounts = [],
+  files = [],
+  activeFile = null,
   initialFeature = null,
   setupModal = null,
   onClose,
@@ -23,6 +25,20 @@ window.AccountSetupModal = function AccountSetupModal({
   const accountList = (allAccounts && allAccounts.length > 0) ? allAccounts : (accounts || []);
 
   if (!effectiveAcc) return null;
+
+  if (feature === 'copy' && window.CopySettingsModal) {
+    return (
+      <window.CopySettingsModal
+        account={effectiveAcc}
+        allAccounts={accountList}
+        accounts={accountList}
+        files={files}
+        activeFile={activeFile}
+        onClose={handleClose}
+        onAccountUpdated={handleUpdated}
+      />
+    );
+  }
 
   // Kiểm tra quyền gói
   const planFeatures = React.useMemo(() => {

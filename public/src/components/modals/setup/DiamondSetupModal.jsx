@@ -28,29 +28,6 @@ window.DiamondSetupModal = function DiamondSetupModal({
     ...(account.diamondSettings || {})
   });
 
-  const currentUser = window.ApiClient?.getCurrentUser ? window.ApiClient.getCurrentUser() : null;
-  const isAdmin = currentUser && String(currentUser.role || '').toLowerCase() === 'admin';
-
-  const accountList = (allAccounts && allAccounts.length > 0) ? allAccounts : (accounts || []);
-  const otherAccounts = accountList
-    .filter(a => a && a.id !== account.id)
-    .filter(a => {
-      if (isAdmin && !account.isUserView) return true;
-      if (account.userId && a.userId) return a.userId === account.userId;
-      return true;
-    });
-  const [copyFromId, setCopyFromId] = useDiamondState(otherAccounts.length > 0 ? otherAccounts[0].id : '');
-
-  React.useEffect(() => {
-    if (otherAccounts.length > 0) {
-      if (!copyFromId || !otherAccounts.some(a => a.id === copyFromId)) {
-        setCopyFromId(otherAccounts[0].id);
-      }
-    } else {
-      setCopyFromId('');
-    }
-  }, [allAccounts, accounts, account.id]);
-
   const [isSubmitting, setIsSubmitting] = useDiamondState(false);
   const [feedback, setFeedback] = useDiamondState(null);
 
@@ -92,18 +69,6 @@ window.DiamondSetupModal = function DiamondSetupModal({
       showFeedback('Lỗi: ' + err.message, 'error');
     } finally {
       setIsSubmitting(false);
-    }
-  };
-
-  const handleCopyFromOther = () => {
-    if (!copyFromId) return;
-    const sourceAcc = accountList.find(a => a.id === copyFromId);
-    if (sourceAcc && sourceAcc.diamondSettings) {
-      setDiamondState({ ...defaultDiamond, ...sourceAcc.diamondSettings });
-      showFeedback(`Đã sao chép cấu hình Auto KC từ [${sourceAcc.username}]!`, 'success');
-    } else if (sourceAcc) {
-      setDiamondState({ ...defaultDiamond });
-      showFeedback(`Đã nạp cấu hình mặc định từ [${sourceAcc.username}]!`, 'success');
     }
   };
 
@@ -151,38 +116,6 @@ window.DiamondSetupModal = function DiamondSetupModal({
       )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-        {/* Toolbar: Copy from other */}
-        {otherAccounts.length > 0 && (
-          <div className="farm-copy-bar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', background: 'rgba(168, 85, 247, 0.08)', borderRadius: 'var(--radius-sm)', border: '1px dashed rgba(168, 85, 247, 0.3)', gap: '10px', flexWrap: 'wrap' }}>
-            <div style={{ fontSize: '0.82rem', color: 'var(--apple-purple)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <window.Icon name="copy" size={14} />
-              <strong>Sao Chép Cài Đặt Từ Nick Khác:</strong>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, justifyContent: 'flex-end', minWidth: '240px' }}>
-              <div style={{ flex: 1, maxWidth: '240px' }}>
-                <window.CustomSelect
-                  compact={true}
-                  value={copyFromId}
-                  onChange={(val) => setCopyFromId(val)}
-                  options={otherAccounts.map(a => ({
-                    value: a.id,
-                    label: `${a.username} (${a.serverName || 'Hoàn Mỹ'})`
-                  }))}
-                />
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm btn-secondary"
-                onClick={handleCopyFromOther}
-                title="Sao chép cài đặt"
-                style={{ gap: '4px' }}
-              >
-                <window.Icon name="download" size={12} /> Sao Chép
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* Section 1: Tùy chọn Auto KC */}
         <div className="farm-section-card" style={{ background: 'var(--glass-matrix-bg)', border: '1px solid var(--glass-border-subtle)', borderRadius: 'var(--radius-md)', padding: '14px 16px' }}>
           <div className="farm-sec-header" style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--apple-purple)', display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '12px' }}>

@@ -8,9 +8,9 @@
 
 | Platform | Process Manager | Java Runtime | Persistence Mechanism | Typical Use Case |
 | :--- | :--- | :--- | :--- | :--- |
-| **cPanel Shared/Cloud** | Phusion Passenger | Portable OpenJDK 17 (No root) | Continuous HTTP Listener | Low-cost 24/7 web hosting |
-| **Linux VPS (Ubuntu/Debian)** | Systemd / PM2 | System OpenJDK 17 | Native System Daemon | Enterprise multi-bot farm |
-| **Windows Workstation** | Node CLI / Terminal | Installed JDK 17 | Developer Terminal | Local mod testing & development |
+| **cPanel Shared/Cloud** | Phusion Passenger | Portable OpenJDK 8 (No root) | Continuous HTTP Listener | Low-cost 24/7 web hosting |
+| **Linux VPS (Ubuntu/Debian)** | Systemd / PM2 | System OpenJDK 8 | Native System Daemon | Enterprise multi-bot farm |
+| **Windows Workstation** | Node CLI / Terminal | Installed JDK 8+ | Developer Terminal | Local mod testing & development |
 
 ---
 
@@ -41,15 +41,15 @@ cd /home/username/avatar-bot
 npm install --omit=dev
 ```
 
-### Step 4: Portable OpenJDK 17 Setup (Zero Root Required)
-If the hosting server does not have Java 17 installed globally, install a standalone user-space OpenJDK:
+### Step 4: Portable OpenJDK 8 Setup (Zero Root Required)
+If the hosting server does not have Java 8 installed globally, install a standalone user-space OpenJDK 8 into `jre/` (or let `JreManager` download it automatically):
 
 ```bash
 # In your project root on cPanel terminal:
-mkdir -p .jre && cd .jre
-wget https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.10%2B7/OpenJDK17U-jre_x64_linux_hotspot_17.0.10_7.tar.gz
-tar -xzf OpenJDK17U-jre_x64_linux_hotspot_17.0.10_7.tar.gz --strip-components=1
-rm OpenJDK17U-jre_x64_linux_hotspot_17.0.10_7.tar.gz
+mkdir -p jre && cd jre
+wget https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u402-b06/OpenJDK8U-jre_x64_linux_hotspot_8u402b06.tar.gz
+tar -xzf OpenJDK8U-jre_x64_linux_hotspot_8u402b06.tar.gz --strip-components=1
+rm OpenJDK8U-jre_x64_linux_hotspot_8u402b06.tar.gz
 ```
 
 Set the path in `.env.production`:
@@ -63,7 +63,7 @@ JAVA_HOME=/home/username/avatar-bot/.jre
 
 ### Step 1: System Prerequisites
 ```bash
-sudo apt update && sudo apt install -y curl git openjdk-17-jre-headless xvfb
+sudo apt update && sudo apt install -y curl git openjdk-8-jre-headless xvfb
 curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
 sudo apt install -y nodejs
 ```
@@ -91,7 +91,10 @@ Type=simple
 User=www-data
 WorkingDirectory=/opt/avatar-bot
 Environment=NODE_ENV=production
-ExecStart=/usr/bin/node server.js
+Environment=UV_THREADPOOL_SIZE=2
+Environment=MALLOC_ARENA_MAX=2
+Environment=SINGLE_WORKER_MODE=true
+ExecStart=/usr/bin/node --v8-pool-size=1 --max-old-space-size=192 server.js
 Restart=always
 RestartSec=5
 LimitNOFILE=65535
@@ -117,13 +120,17 @@ When running dozens of Java processes under CloudLinux LVE or VPS memory limits,
 
 > [!TIP]
 > **Recommended Production JVM Flags:**  
-> The system automatically applies low-footprint JVM flags via `SingleBotProcess.js`:
+> The system automatically applies low-footprint, multi-JDK (`OpenJDK 8 / 11 / 17`) flags via `SingleBotProcess.js`:
 > ```bash
-> -Xms32m -Xmx64m -XX:+UseSerialGC -Djava.awt.headless=true
+> -XX:+IgnoreUnrecognizedVMOptions -Xms8M -Xmx64M -Xss160k -XX:+UseSerialGC \
+> -XX:MetaspaceSize=10M -XX:MaxMetaspaceSize=28M -XX:CompressedClassSpaceSize=8M \
+> -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=25 -XX:-UsePerfData \
+> -XX:ActiveProcessorCount=1 -XX:TieredStopAtLevel=1 -XX:CICompilerCount=1 \
+> -XX:InitialCodeCacheSize=1M -XX:ReservedCodeCacheSize=4M -Djava.awt.headless=true
 > ```
-> * `-Xms32m -Xmx64m`: Restricts heap allocation to 64MB maximum (Avatar 2D client requires less than 28MB heap).
-> * `-XX:+UseSerialGC`: Minimizes garbage collector thread overhead, reducing host CPU usage by over 40% compared to G1GC when running multiple concurrent bots.
-> * `-Djava.awt.headless=true`: Prevents Java from loading unnecessary X11 graphic libraries into host memory.
+> * `-Xms8M -Xmx64M` + `Min/MaxHeapFreeRatio=10/25`: Keeps per-bot RSS ~35–55MB and returns unused heap to the OS after login.
+> * `-XX:CompressedClassSpaceSize=8M` & `MALLOC_ARENA_MAX=2`: Eliminates the ~1GB default HotSpot virtual memory reservation and glibc arena bloat on multi-core cPanel/VPS hosts.
+> * `-XX:+UseSerialGC -XX:ActiveProcessorCount=1 -XX:CICompilerCount=1`: Minimizes GC/JIT threads. Set `BOT_ULTRA_LOW_THREADS=true` in `.env` on strict cPanel NPROC limits to enable `-Xint` (cuts the JIT compiler thread completely).
 
 ---
 
@@ -187,7 +194,12 @@ On cPanel hosting with LiteSpeed Web Server, add the following to your public ro
 | `DB_USER` | `string` | `root` | Yes | MySQL username |
 | `DB_PASSWORD` | `string` | `""` | Yes | MySQL password |
 | `DB_NAME` | `string` | `avatar_2d_bot_manager` | Yes | Target database name |
-| `DB_CONNECTION_LIMIT` | `number` | `10` | No | Connection pool capacity |
+| `DB_CONNECTION_LIMIT` | `number` | `6` | No | Connection pool capacity (`maxIdle: 2`, `idleTimeout: 60s`) |
+| `DEFAULT_MAX_MEMORY` | `number` | `64` | No | Max JVM heap (`-Xmx`) per bot process in MB |
+| `UV_THREADPOOL_SIZE` | `number` | `2` | No | Node.js libuv I/O thread pool size |
+| `MALLOC_ARENA_MAX` | `number` | `2` | No | Limits Linux glibc memory arenas across cPanel/VPS |
+| `BOT_ULTRA_LOW_THREADS` | `boolean` | `false` | No | Enables `-Xint` on bot JVMs to eliminate JIT threads on strict NPROC hosts |
+| `SINGLE_WORKER_MODE` | `boolean` | `false` | No | Disables disk IPC file watchers when running a single Node worker (VPS) |
 | `APP_SECRET` | `string` | Random 32 chars | Yes | Secret encryption key for tokens & sessions |
 | `JWT_SECRET` | `string` | Random 32 chars | Yes | Secret key for signing JWT authorization tokens |
 | `JWT_EXPIRES_IN` | `string` | `24h` | No | JWT access token lifespan |

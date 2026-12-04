@@ -77,16 +77,10 @@ window.AccountCard = function AccountCard({
     statusLabel = 'Online';
   }
 
-  // Real-time Expiration Countdown Tick (1 second interval)
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    const timer = setInterval(() => {
-      setNow(Date.now());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
+  // Shared singleton clock tick (1 timer total across all cards; disabled for cards without expirations)
   const proxyExpiresAt = (proxyObj && proxyObj.expiresAt) || account.proxyExpiresAt || null;
+  const needsClock = Boolean(account.rentalExpiresAt || proxyExpiresAt);
+  const now = window.useSharedClock ? window.useSharedClock(needsClock, 1000) : Date.now();
   const isRentedAccount = Boolean(account.rentalPlan);
   // Chỉ hiển thị đếm ngược hết hạn đối với tài khoản thuê của khách hàng (có rentalPlan và rentalExpiresAt)
   const expiryDate = (isRentedAccount && account.rentalExpiresAt) ? account.rentalExpiresAt : null;

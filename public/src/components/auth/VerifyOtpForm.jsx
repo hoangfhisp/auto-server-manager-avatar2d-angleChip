@@ -11,7 +11,7 @@
     onLoginSuccess,
     onSwitchMode
   }) {
-    const { AuthInput, Icon } = window;
+    const { AuthInput, Icon, OtpSpamHint } = window;
 
     const [email, setEmail] = useState(sharedEmail);
     const [otp, setOtp] = useState('');
@@ -149,6 +149,8 @@
             </React.Fragment>
           )}
         </button>
+
+        {OtpSpamHint && <OtpSpamHint email={email} />}
 
         <div className="auth-resend-row">
           <span>Chưa nhận được mã?</span>

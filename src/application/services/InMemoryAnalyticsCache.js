@@ -4,9 +4,9 @@
  * in-flight request coalescing, and unref'd periodic cleanup.
  */
 class InMemoryAnalyticsCache {
-  constructor({ defaultTtlMs = 60000, maxEntries = 200, cleanupIntervalMs = 60000 } = {}) {
+  constructor({ defaultTtlMs = 60000, maxEntries = 60, cleanupIntervalMs = 60000 } = {}) {
     this.defaultTtlMs = Math.max(1000, Number(defaultTtlMs) || 60000);
-    this.maxEntries = Math.max(1, Number(maxEntries) || 200);
+    this.maxEntries = Math.max(1, Number(maxEntries) || 60);
     this.store = new Map();
     this.inFlight = new Map();
 

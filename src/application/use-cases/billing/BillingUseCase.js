@@ -244,7 +244,7 @@ class BillingUseCase {
     let orderCode;
     let attempts = 0;
     do {
-      orderCode = Number(`${Date.now().toString().slice(-8)}${Math.floor(1000 + Math.random() * 9000)}`);
+      orderCode = Number(`${(Date.now() % 90000000) + 10000000}${Math.floor(1000 + Math.random() * 9000)}`);
       const existing = this.transactionRepo.findByOrderCode ? await this.transactionRepo.findByOrderCode(orderCode) : null;
       if (!existing) break;
       attempts++;

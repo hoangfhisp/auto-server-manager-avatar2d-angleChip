@@ -12,7 +12,7 @@
     onSwitchMode,
     onSetInfoMessage
   }) {
-    const { AuthInput, Icon } = window;
+    const { AuthInput, Icon, OtpSpamHint } = window;
 
     const [email] = useState(sharedEmail);
     const [otp, setOtp] = useState('');
@@ -128,9 +128,9 @@
           required
         />
 
-        <div className="auth-resend-wrapper" style={{ marginTop: '4px', marginBottom: '18px', textAlign: 'center' }}>
+        <div className="auth-resend-wrapper">
           {countdown > 0 ? (
-            <span style={{ fontSize: '13px', color: 'var(--text-tertiary)' }}>
+            <span className="auth-resend-countdown">
               Gửi lại mã sau <strong>{countdown}s</strong>
             </span>
           ) : (
@@ -139,15 +139,6 @@
               className="auth-link-btn"
               onClick={handleResendOtp}
               disabled={resending}
-              style={{
-                background: 'none',
-                border: 'none',
-                color: 'var(--apple-blue)',
-                cursor: 'pointer',
-                fontSize: '13px',
-                fontWeight: 600,
-                padding: '4px 8px'
-              }}
             >
               {resending ? 'Đang gửi lại...' : 'Gửi lại mã OTP'}
             </button>
@@ -164,6 +155,8 @@
             </React.Fragment>
           )}
         </button>
+
+        {OtpSpamHint && <OtpSpamHint email={email} />}
       </form>
     );
   }

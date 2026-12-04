@@ -402,6 +402,9 @@
 
 /* Server Group Sections */
 .accounts-server-grouped {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   position: relative;
   z-index: 1;
 }

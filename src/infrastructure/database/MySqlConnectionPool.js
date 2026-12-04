@@ -7,13 +7,18 @@ const config = require('../../../config');
  */
 class MySqlConnectionPool {
   constructor(customConfig = {}) {
+    const connectionLimit = parseInt(customConfig.connectionLimit || config.db.connectionLimit, 10) || 6;
     this.config = {
       host: customConfig.host || config.db.host,
       port: parseInt(customConfig.port || config.db.port, 10),
       user: customConfig.user || config.db.user,
       password: customConfig.password !== undefined ? customConfig.password : config.db.password,
       database: customConfig.database || config.db.database,
-      connectionLimit: parseInt(customConfig.connectionLimit || config.db.connectionLimit, 10),
+      connectionLimit,
+      maxIdle: Math.min(2, connectionLimit),
+      idleTimeout: 60000,
+      enableKeepAlive: true,
+      keepAliveInitialDelay: 30000,
       waitForConnections: true,
       queueLimit: 0,
       charset: 'utf8mb4',

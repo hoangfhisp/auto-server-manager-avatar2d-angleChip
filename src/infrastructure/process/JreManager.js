@@ -53,7 +53,7 @@ function downloadWithRedirect(url, destPath, onProgress, maxRedirects = 5) {
           const mbTotal = (totalBytes / 1024 / 1024).toFixed(1);
           onProgress({
             percent,
-            message: `Đang tải OpenJDK 17 (${mbDownloaded}MB / ${mbTotal}MB)...`
+            message: `Đang tải OpenJDK 8 (${mbDownloaded}MB / ${mbTotal}MB)...`
           });
         }
       });
