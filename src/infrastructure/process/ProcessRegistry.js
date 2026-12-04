@@ -45,16 +45,27 @@ class ProcessRegistry {
     };
   }
 
-  _withFileLock(fn) {
+  _sleepSync(ms) {
+    try {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    } catch (_) {
+      const end = Date.now() + ms;
+      while (Date.now() < end) {}
+    }
+  }
+
+  _withFileLock(fn, timeoutMs = 2000) {
     this.ensureDir();
     let lockFd = null;
-    const deadline = Date.now() + 150;
+    const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       try {
         lockFd = fs.openSync(this.lockFile, 'wx');
         break;
       } catch (e) {
-        if (e.code !== 'EEXIST') break;
+        if (e.code !== 'EEXIST') {
+          throw e;
+        }
         try {
           const stat = fs.statSync(this.lockFile);
           if (Date.now() - stat.mtimeMs > 5000) {
@@ -62,15 +73,19 @@ class ProcessRegistry {
             continue;
           }
         } catch (_) {}
+        this._sleepSync(5);
       }
+    }
+    if (lockFd === null) {
+      const err = new Error('Timed out waiting for ProcessRegistry file lock');
+      err.code = 'ELOCKTIMEOUT';
+      throw err;
     }
     try {
       return fn();
     } finally {
-      if (lockFd !== null) {
-        try { fs.closeSync(lockFd); } catch (_) {}
-        try { fs.unlinkSync(this.lockFile); } catch (_) {}
-      }
+      try { fs.closeSync(lockFd); } catch (_) {}
+      try { fs.unlinkSync(this.lockFile); } catch (_) {}
     }
   }
 
@@ -89,24 +104,32 @@ class ProcessRegistry {
     if (this._pendingUpdates.size === 0) return;
     const pending = Array.from(this._pendingUpdates.entries());
     this._pendingUpdates.clear();
-    this._withFileLock(() => {
-      const latest = this._readRegistryFromDisk();
-      let changed = false;
+    try {
+      this._withFileLock(() => {
+        const latest = this._readRegistryFromDisk();
+        let changed = false;
+        for (const [accountId, patch] of pending) {
+          if (!latest[accountId]) continue;
+          latest[accountId] = {
+            ...latest[accountId],
+            ...patch,
+            ...(patch.stats ? { stats: { ...(latest[accountId].stats || {}), ...patch.stats } } : {})
+          };
+          changed = true;
+        }
+        if (changed) {
+          this.writeRegistry(latest);
+        } else {
+          this._cachedData = latest;
+        }
+      });
+    } catch (e) {
       for (const [accountId, patch] of pending) {
-        if (!latest[accountId]) continue;
-        latest[accountId] = {
-          ...latest[accountId],
-          ...patch,
-          ...(patch.stats ? { stats: { ...(latest[accountId].stats || {}), ...patch.stats } } : {})
-        };
-        changed = true;
+        const newer = this._pendingUpdates.get(accountId);
+        this._pendingUpdates.set(accountId, newer ? { ...patch, ...newer } : patch);
       }
-      if (changed) {
-        this.writeRegistry(latest);
-      } else {
-        this._cachedData = latest;
-      }
-    });
+      this._scheduleFlush();
+    }
   }
 
   _scheduleFlush() {
@@ -242,7 +265,24 @@ class ProcessRegistry {
     }
 
     if (modified) {
-      this.writeRegistry(active);
+      try {
+        return this._withFileLock(() => {
+          const latest = this._readRegistryFromDisk();
+          const latestActive = {};
+          let latestModified = false;
+          for (const [accId, record] of Object.entries(latest)) {
+            if (record && record.pid && ProcessRegistry.isPidAlive(record.pid)) {
+              latestActive[accId] = record;
+            } else {
+              latestModified = true;
+            }
+          }
+          if (latestModified) {
+            this.writeRegistry(latestActive);
+          }
+          return latestActive;
+        });
+      } catch (_) {}
     }
 
     return active;
