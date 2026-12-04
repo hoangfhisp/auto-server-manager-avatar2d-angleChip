@@ -18,6 +18,8 @@ class ProcessRegistry {
     this._cachedMtimeMs = 0;
     this._flushTimer = null;
     this._pendingUpdates = new Map();
+    this._pendingUnregisters = new Map();
+    this._localIdentities = new Map();
     this.ensureDir();
   }
 
@@ -100,16 +102,38 @@ class ProcessRegistry {
     }
   }
 
+  _matchesIdentity(record, identity) {
+    if (!record) return false;
+    if (!identity) return true;
+    if (identity.pid && record.pid !== identity.pid) return false;
+    if (identity.startTime && record.startTime !== identity.startTime) return false;
+    return true;
+  }
+
   _flushPendingUpdates() {
-    if (this._pendingUpdates.size === 0) return;
+    if (this._pendingUpdates.size === 0 && this._pendingUnregisters.size === 0) return;
     const pending = Array.from(this._pendingUpdates.entries());
+    const pendingDeletes = Array.from(this._pendingUnregisters.entries());
     this._pendingUpdates.clear();
+    this._pendingUnregisters.clear();
     try {
       this._withFileLock(() => {
         const latest = this._readRegistryFromDisk();
         let changed = false;
+        for (const [accountId, identity] of pendingDeletes) {
+          if (latest[accountId] && this._matchesIdentity(latest[accountId], identity)) {
+            delete latest[accountId];
+            changed = true;
+          }
+        }
         for (const [accountId, patch] of pending) {
-          if (!latest[accountId]) continue;
+          if (!latest[accountId]) {
+            if (patch && patch.pid) {
+              latest[accountId] = patch;
+              changed = true;
+            }
+            continue;
+          }
           latest[accountId] = {
             ...latest[accountId],
             ...patch,
@@ -124,7 +148,13 @@ class ProcessRegistry {
         }
       });
     } catch (e) {
+      for (const [accountId, identity] of pendingDeletes) {
+        if (!this._pendingUpdates.has(accountId)) {
+          this._pendingUnregisters.set(accountId, identity);
+        }
+      }
       for (const [accountId, patch] of pending) {
+        if (this._pendingUnregisters.has(accountId)) continue;
         const newer = this._pendingUpdates.get(accountId);
         this._pendingUpdates.set(accountId, newer ? { ...patch, ...newer } : patch);
       }
@@ -301,30 +331,42 @@ class ProcessRegistry {
 
   register(accountId, info) {
     if (!accountId || !info || !info.pid) return;
+    this._pendingUnregisters.delete(accountId);
     this._pendingUpdates.delete(accountId);
-    this._withFileLock(() => {
-      const data = this._readRegistryFromDisk();
-      data[accountId] = {
-        accountId,
-        username: info.username || '',
-        serverId: info.serverId !== undefined ? info.serverId : 0,
-        serverName: info.serverName || '',
-        fileId: info.fileId || 'file_1',
-        pid: info.pid,
-        workerPid: process.pid,
-        startTime: info.startTime || Date.now(),
-        running: true,
-        stats: this._stripHeavyStats(info.stats || {}),
-        accountState: info.accountState || { state: 'idle', message: 'Đang khởi chạy...' },
-        autoState: info.autoState || { isRunning: false, autoType: null, status: 'idle', message: '' },
-        lastUpdate: Date.now()
-      };
-      this.writeRegistry(data);
-    });
+    const startTime = info.startTime || Date.now();
+    this._localIdentities.set(accountId, { pid: info.pid, startTime });
+    const record = {
+      accountId,
+      username: info.username || '',
+      serverId: info.serverId !== undefined ? info.serverId : 0,
+      serverName: info.serverName || '',
+      fileId: info.fileId || 'file_1',
+      pid: info.pid,
+      workerPid: process.pid,
+      startTime,
+      running: true,
+      stats: this._stripHeavyStats(info.stats || {}),
+      accountState: info.accountState || { state: 'idle', message: 'Đang khởi chạy...' },
+      autoState: info.autoState || { isRunning: false, autoType: null, status: 'idle', message: '' },
+      lastUpdate: Date.now()
+    };
+    try {
+      this._withFileLock(() => {
+        const data = this._readRegistryFromDisk();
+        data[accountId] = record;
+        this.writeRegistry(data);
+      });
+    } catch (err) {
+      console.warn('[ProcessRegistry] Lock contention on register, deferring flush:', err.message);
+      if (this._cachedData) this._cachedData[accountId] = record;
+      this._pendingUpdates.set(accountId, record);
+      this._scheduleFlush();
+    }
   }
 
   update(accountId, updates) {
     if (!accountId) return;
+    this._pendingUnregisters.delete(accountId);
     const cleanUpdates = this._sanitizeUpdates(updates);
     const prevPatch = this._pendingUpdates.get(accountId) || {};
     const mergedPatch = {
@@ -349,16 +391,30 @@ class ProcessRegistry {
     this._scheduleFlush();
   }
 
-  unregister(accountId) {
+  unregister(accountId, expectedIdentity = null) {
     if (!accountId) return;
     this._pendingUpdates.delete(accountId);
-    this._withFileLock(() => {
-      const data = this._readRegistryFromDisk();
-      if (data[accountId]) {
-        delete data[accountId];
-        this.writeRegistry(data);
-      }
-    });
+    const cachedRecord = this._cachedData ? this._cachedData[accountId] : null;
+    const identity = expectedIdentity && (expectedIdentity.pid || expectedIdentity.startTime)
+      ? { pid: expectedIdentity.pid ?? null, startTime: expectedIdentity.startTime ?? null }
+      : (this._localIdentities.get(accountId) || (cachedRecord ? { pid: cachedRecord.pid ?? null, startTime: cachedRecord.startTime ?? null } : null));
+    this._localIdentities.delete(accountId);
+    if (cachedRecord && this._matchesIdentity(cachedRecord, identity)) {
+      delete this._cachedData[accountId];
+    }
+    try {
+      this._withFileLock(() => {
+        const data = this._readRegistryFromDisk();
+        if (data[accountId] && this._matchesIdentity(data[accountId], identity)) {
+          delete data[accountId];
+          this.writeRegistry(data);
+        }
+      });
+    } catch (err) {
+      console.warn('[ProcessRegistry] Lock contention on unregister, scheduling retry:', err.message);
+      this._pendingUnregisters.set(accountId, identity);
+      this._scheduleFlush();
+    }
   }
 
   killAccount(accountId, force = false) {
@@ -368,7 +424,7 @@ class ProcessRegistry {
       return true;
     }
     const killed = ProcessRegistry.killPid(bot.pid, force);
-    this.unregister(accountId);
+    this.unregister(accountId, { pid: bot.pid, startTime: bot.startTime });
     return killed;
   }
 }

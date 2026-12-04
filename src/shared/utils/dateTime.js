@@ -170,8 +170,8 @@ class DateTimeUtil {
    * Format date as ISO week YYYY-[W]WW in Asia/Ho_Chi_Minh (UTC+7)
    */
   static toUtc7WeekKey(dateInput) {
-    const d = DateTimeUtil.toUtc7(dateInput);
-    return `${d.isoWeekYear()}-W${String(d.isoWeek()).padStart(2, '0')}`;
+    const shifted = dayjs.utc(DateTimeUtil.toUtc7DayKey(dateInput));
+    return `${shifted.isoWeekYear()}-W${String(shifted.isoWeek()).padStart(2, '0')}`;
   }
 
   /**
