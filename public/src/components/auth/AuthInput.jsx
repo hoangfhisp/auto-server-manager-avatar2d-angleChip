@@ -73,5 +73,41 @@
     );
   }
 
+  function getEmailSpamUrl(email) {
+    const domain = String(email || '').trim().toLowerCase().split('@')[1] || '';
+    if (domain === 'gmail.com' || domain === 'googlemail.com') {
+      return 'https://mail.google.com/mail/u/0/#spam';
+    }
+    if (domain === 'outlook.com' || domain === 'hotmail.com' || domain === 'live.com' || domain === 'msn.com') {
+      return 'https://outlook.live.com/mail/0/junkemail';
+    }
+    if (domain === 'yahoo.com' || domain === 'yahoo.com.vn') {
+      return 'https://mail.yahoo.com/d/folders/6';
+    }
+    if (domain === 'icloud.com' || domain === 'me.com' || domain === 'mac.com') {
+      return 'https://www.icloud.com/mail';
+    }
+    return 'https://mail.google.com/mail/u/0/#spam';
+  }
+
+  function OtpSpamHint({ email = '' }) {
+    const spamUrl = getEmailSpamUrl(email);
+    return (
+      <p className="auth-spam-hint">
+        Không thấy mã? Vui lòng kiểm tra mục Thư rác (Spam) hoặc Quảng cáo{' '}
+        <a
+          href={spamUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="auth-spam-link"
+        >
+          tại đây
+        </a>.
+      </p>
+    );
+  }
+
   window.AuthInput = AuthInput;
+  window.getEmailSpamUrl = getEmailSpamUrl;
+  window.OtpSpamHint = OtpSpamHint;
 })(window);

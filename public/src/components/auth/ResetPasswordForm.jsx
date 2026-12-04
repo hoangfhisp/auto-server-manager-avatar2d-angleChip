@@ -12,7 +12,7 @@
     onSwitchMode,
     onSetInfoMessage
   }) {
-    const { AuthInput, Icon } = window;
+    const { AuthInput, Icon, OtpSpamHint } = window;
 
     const [email, setEmail] = useState(sharedEmail);
     const [otp, setOtp] = useState(sharedOtp);
@@ -160,6 +160,8 @@
             </React.Fragment>
           )}
         </button>
+
+        {!sharedOtp && OtpSpamHint && <OtpSpamHint email={email} />}
       </form>
     );
   }

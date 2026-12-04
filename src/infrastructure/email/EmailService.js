@@ -55,7 +55,7 @@ class EmailService {
 
     const logoUrl = config.email.logoUrl || process.env.EMAIL_LOGO_URL || '';
     const logoSrc = logoUrl || 'cid:avatar2d-logo';
-    const brandLogoHtml = `<img src="${logoSrc}" alt="Avatar2D Auto" width="34" height="34" style="display: block; width: 34px; height: 34px; border-radius: 8px; border: 0; object-fit: contain;" />`;
+    const brandLogoHtml = `<img src="${logoSrc}" alt="Avatar2D Auto" width="38" height="38" style="display: block; width: 38px; height: 38px; border-radius: 10px; border: 0; object-fit: contain;" />`;
 
     try {
       html = fs.readFileSync(filePath, 'utf8');
@@ -93,35 +93,37 @@ class EmailService {
    * Sends OTP for Account Activation (Asynchronous background delivery)
    */
   async sendActivationOtp(toEmail, otpCode, username = 'Thành viên', options = { isAsync: true }) {
-    const subject = `[AVATAR2D AUTO] Mã xác thực tài khoản: ${otpCode}`;
+    const subject = `${otpCode} là mã xác thực AVATAR2D AUTO`;
     const html = this._renderTemplate('activation-otp.html', {
       EMAIL: toEmail,
       OTP_CODE: otpCode,
       USERNAME: username
     });
+    const text = `Mã OTP kích hoạt tài khoản AVATAR2D AUTO của bạn là: ${otpCode} (hiệu lực 5 phút).\nXin chào ${username},\nVui lòng nhập mã ${otpCode} để kích hoạt tài khoản ${toEmail}. Tuyệt đối không chia sẻ mã này cho bất kỳ ai.\n© ${new Date().getFullYear()} AVATAR2D AUTO • All rights reserved.`;
 
-    return this.sendMail(toEmail, subject, html, 'ACTIVATION_OTP', options);
+    return this.sendMail(toEmail, subject, html, 'ACTIVATION_OTP', { ...options, text });
   }
 
   /**
    * Sends OTP for Password Reset (Asynchronous background delivery)
    */
   async sendPasswordResetOtp(toEmail, otpCode, username = 'Thành viên', options = { isAsync: true }) {
-    const subject = `[AVATAR2D AUTO] Mã xác thực đặt lại mật khẩu: ${otpCode}`;
+    const subject = `${otpCode} là mã đặt lại mật khẩu AVATAR2D AUTO`;
     const html = this._renderTemplate('password-reset-otp.html', {
       EMAIL: toEmail,
       OTP_CODE: otpCode,
       USERNAME: username
     });
+    const text = `Mã OTP đặt lại mật khẩu AVATAR2D AUTO của bạn là: ${otpCode} (hiệu lực 5 phút).\nXin chào ${username},\nVui lòng nhập mã ${otpCode} để đặt lại mật khẩu cho tài khoản ${toEmail}. Tuyệt đối không chia sẻ mã này cho bất kỳ ai.\n© ${new Date().getFullYear()} AVATAR2D AUTO • All rights reserved.`;
 
-    return this.sendMail(toEmail, subject, html, 'PASSWORD_RESET_OTP', options);
+    return this.sendMail(toEmail, subject, html, 'PASSWORD_RESET_OTP', { ...options, text });
   }
 
   /**
    * Internal sender: Enforces SMTP credentials and dispatches mail.
    * By default runs asynchronously in background (isAsync: true) to eliminate HTTP response latency.
    */
-  async sendMail(to, subject, html, type, { isAsync = true } = {}) {
+  async sendMail(to, subject, html, type, { isAsync = true, text = '' } = {}) {
     const senderEmail = config.email.user || config.email.from;
     const senderName = 'AVATAR2D AUTO';
     const formattedFrom = `"${senderName}" <${senderEmail}>`;
@@ -138,13 +140,18 @@ class EmailService {
       subject,
       html
     };
+    if (text) {
+      mailOptions.text = text;
+    }
 
     // Attach local logo via CID if HTML references 'cid:avatar2d-logo'
-    const logoPath = path.resolve(__dirname, '../../../public/assets/logo.png');
+    const emailLogoPath = path.resolve(__dirname, '../../../public/assets/logo-email.png');
+    const fallbackLogoPath = path.resolve(__dirname, '../../../public/assets/logo.png');
+    const logoPath = fs.existsSync(emailLogoPath) ? emailLogoPath : fallbackLogoPath;
     if (html.includes('cid:avatar2d-logo') && fs.existsSync(logoPath)) {
       mailOptions.attachments = [
         {
-          filename: 'logo.png',
+          filename: path.basename(logoPath),
           path: logoPath,
           cid: 'avatar2d-logo'
         }
