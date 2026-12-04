@@ -56,7 +56,10 @@ class SseEventBus extends EventEmitter {
   addClient(res, req = null, clientMeta = {}) {
     let allowedOrigin = '*';
     const requestOrigin = req?.headers?.origin;
-    const allowedOrigins = config?.cors?.allowedOrigins || ['*'];
+    const testCorsOverride = process.env.NODE_ENV === 'test' && process.env.CORS_ALLOWED_ORIGINS
+      ? process.env.CORS_ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+      : null;
+    const allowedOrigins = testCorsOverride || config?.cors?.allowedOrigins || ['*'];
 
     if (requestOrigin) {
       if (

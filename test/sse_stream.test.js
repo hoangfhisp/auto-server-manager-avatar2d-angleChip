@@ -171,8 +171,8 @@ describe('Server-Sent Events (SSE) Live Stream Test Suite (GET /api/events)', ()
   });
 
   it('SSE-004: enforces CORS policy and rejects forbidden origin with 403', async () => {
-    const originalOrigins = config.cors.allowedOrigins;
-    config.cors.allowedOrigins = ['https://trusted-dashboard.com'];
+    const prevCorsEnv = process.env.CORS_ALLOWED_ORIGINS;
+    process.env.CORS_ALLOWED_ORIGINS = 'https://trusted-dashboard.com';
 
     try {
       const ticket = await fetchTicket(adminToken);
@@ -184,7 +184,11 @@ describe('Server-Sent Events (SSE) Live Stream Test Suite (GET /api/events)', ()
       assert.equal(res.json.success, false);
       assert.ok(res.json.message.includes('CORS'));
     } finally {
-      config.cors.allowedOrigins = originalOrigins;
+      if (prevCorsEnv === undefined) {
+        delete process.env.CORS_ALLOWED_ORIGINS;
+      } else {
+        process.env.CORS_ALLOWED_ORIGINS = prevCorsEnv;
+      }
     }
   });
 

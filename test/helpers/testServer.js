@@ -21,7 +21,15 @@ async function createTestServer(customMocks = {}) {
   const transactionManager = customMocks.transactionManager || MockFactory.createMockTransactionManager();
   const payOsService = customMocks.payOsService || MockFactory.createMockPayOsService();
   const emailService = customMocks.emailService || MockFactory.createMockEmailService();
-  const sseEventBus = customMocks.sseEventBus || new (require('../../src/infrastructure/logging/SseEventBus'))();
+  const SseEventBus = require('../../src/infrastructure/logging/SseEventBus');
+  const noopIpcBus = {
+    on() {},
+    publish() {},
+    publishEvent(type, data) { return { type, data }; },
+    publishLog(entry) { return typeof entry === 'string' ? { text: entry, type: 'info' } : (entry || {}); },
+    destroy() {}
+  };
+  const sseEventBus = customMocks.sseEventBus || new SseEventBus(noopIpcBus);
   const multiBotManager = customMocks.multiBotManager || MockFactory.createMockMultiBotManager(accountRepo, sseEventBus);
   const dbPool = customMocks.dbPool || {
     async testConnection() { return { ok: true, latencyMs: 1 }; },
