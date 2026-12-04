@@ -23,6 +23,10 @@ async function createTestServer(customMocks = {}) {
   const emailService = customMocks.emailService || MockFactory.createMockEmailService();
   const sseEventBus = customMocks.sseEventBus || new (require('../../src/infrastructure/logging/SseEventBus'))();
   const multiBotManager = customMocks.multiBotManager || MockFactory.createMockMultiBotManager(accountRepo, sseEventBus);
+  const dbPool = customMocks.dbPool || {
+    async testConnection() { return { ok: true, latencyMs: 1 }; },
+    async close() {}
+  };
 
   const httpServer = new HttpServer({
     settingRepo,
@@ -38,6 +42,7 @@ async function createTestServer(customMocks = {}) {
     emailService,
     sseEventBus,
     multiBotManager,
+    dbPool,
     ...customMocks
   });
 

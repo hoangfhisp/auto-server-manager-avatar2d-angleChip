@@ -13,10 +13,11 @@ class ProcessRegistry {
     this.workspaceRoot = path.resolve(__dirname, '../../../');
     this.runtimeDir = runtimeDir || path.resolve(this.workspaceRoot, 'data/runtime');
     this.pidsFile = path.resolve(this.runtimeDir, 'pids.json');
+    this.lockFile = path.resolve(this.runtimeDir, 'pids.json.lock');
     this._cachedData = null;
     this._cachedMtimeMs = 0;
     this._flushTimer = null;
-    this._dirty = false;
+    this._pendingUpdates = new Map();
     this.ensureDir();
   }
 
@@ -25,6 +26,10 @@ class ProcessRegistry {
     const clean = {};
     for (const [k, v] of Object.entries(stats)) {
       if (k === 'avatar') continue;
+      if (k === 'avatarUrl') {
+        if (typeof v === 'string' && v.length <= 65536) clean[k] = v;
+        continue;
+      }
       if (typeof v === 'string' && v.length > 512) continue;
       clean[k] = v;
     }
@@ -40,15 +45,75 @@ class ProcessRegistry {
     };
   }
 
+  _withFileLock(fn) {
+    this.ensureDir();
+    let lockFd = null;
+    const deadline = Date.now() + 150;
+    while (Date.now() < deadline) {
+      try {
+        lockFd = fs.openSync(this.lockFile, 'wx');
+        break;
+      } catch (e) {
+        if (e.code !== 'EEXIST') break;
+        try {
+          const stat = fs.statSync(this.lockFile);
+          if (Date.now() - stat.mtimeMs > 5000) {
+            fs.unlinkSync(this.lockFile);
+            continue;
+          }
+        } catch (_) {}
+      }
+    }
+    try {
+      return fn();
+    } finally {
+      if (lockFd !== null) {
+        try { fs.closeSync(lockFd); } catch (_) {}
+        try { fs.unlinkSync(this.lockFile); } catch (_) {}
+      }
+    }
+  }
+
+  _readRegistryFromDisk() {
+    this.ensureDir();
+    try {
+      if (!fs.existsSync(this.pidsFile)) return {};
+      const raw = fs.readFileSync(this.pidsFile, 'utf8');
+      return raw.trim() ? JSON.parse(raw) : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  _flushPendingUpdates() {
+    if (this._pendingUpdates.size === 0) return;
+    const pending = Array.from(this._pendingUpdates.entries());
+    this._pendingUpdates.clear();
+    this._withFileLock(() => {
+      const latest = this._readRegistryFromDisk();
+      let changed = false;
+      for (const [accountId, patch] of pending) {
+        if (!latest[accountId]) continue;
+        latest[accountId] = {
+          ...latest[accountId],
+          ...patch,
+          ...(patch.stats ? { stats: { ...(latest[accountId].stats || {}), ...patch.stats } } : {})
+        };
+        changed = true;
+      }
+      if (changed) {
+        this.writeRegistry(latest);
+      } else {
+        this._cachedData = latest;
+      }
+    });
+  }
+
   _scheduleFlush() {
-    this._dirty = true;
     if (this._flushTimer) return;
     this._flushTimer = setTimeout(() => {
       this._flushTimer = null;
-      if (this._dirty && this._cachedData) {
-        this._dirty = false;
-        this.writeRegistry(this._cachedData);
-      }
+      this._flushPendingUpdates();
     }, 2500);
     if (this._flushTimer && typeof this._flushTimer.unref === 'function') {
       this._flushTimer.unref();
@@ -137,11 +202,6 @@ class ProcessRegistry {
   writeRegistry(data) {
     this.ensureDir();
     this._cachedData = data;
-    this._dirty = false;
-    if (this._flushTimer) {
-      clearTimeout(this._flushTimer);
-      this._flushTimer = null;
-    }
     const serialized = JSON.stringify(data);
     try {
       const tempFile = `${this.pidsFile}.${process.pid}.${Date.now()}.tmp`;
@@ -201,47 +261,64 @@ class ProcessRegistry {
 
   register(accountId, info) {
     if (!accountId || !info || !info.pid) return;
-    const data = this.readRegistry();
-    data[accountId] = {
-      accountId,
-      username: info.username || '',
-      serverId: info.serverId !== undefined ? info.serverId : 0,
-      serverName: info.serverName || '',
-      fileId: info.fileId || 'file_1',
-      pid: info.pid,
-      workerPid: process.pid,
-      startTime: info.startTime || Date.now(),
-      running: true,
-      stats: this._stripHeavyStats(info.stats || {}),
-      accountState: info.accountState || { state: 'idle', message: 'Đang khởi chạy...' },
-      autoState: info.autoState || { isRunning: false, autoType: null, status: 'idle', message: '' },
-      lastUpdate: Date.now()
-    };
-    this.writeRegistry(data);
+    this._pendingUpdates.delete(accountId);
+    this._withFileLock(() => {
+      const data = this._readRegistryFromDisk();
+      data[accountId] = {
+        accountId,
+        username: info.username || '',
+        serverId: info.serverId !== undefined ? info.serverId : 0,
+        serverName: info.serverName || '',
+        fileId: info.fileId || 'file_1',
+        pid: info.pid,
+        workerPid: process.pid,
+        startTime: info.startTime || Date.now(),
+        running: true,
+        stats: this._stripHeavyStats(info.stats || {}),
+        accountState: info.accountState || { state: 'idle', message: 'Đang khởi chạy...' },
+        autoState: info.autoState || { isRunning: false, autoType: null, status: 'idle', message: '' },
+        lastUpdate: Date.now()
+      };
+      this.writeRegistry(data);
+    });
   }
 
   update(accountId, updates) {
     if (!accountId) return;
-    const data = this._cachedData ? { ...this._cachedData } : this.readRegistry();
-    if (!data[accountId]) return;
     const cleanUpdates = this._sanitizeUpdates(updates);
-    data[accountId] = {
-      ...data[accountId],
+    const prevPatch = this._pendingUpdates.get(accountId) || {};
+    const mergedPatch = {
+      ...prevPatch,
       ...cleanUpdates,
-      ...(cleanUpdates.stats ? { stats: { ...(data[accountId].stats || {}), ...cleanUpdates.stats } } : {}),
+      ...(prevPatch.stats || cleanUpdates.stats
+        ? { stats: { ...(prevPatch.stats || {}), ...(cleanUpdates.stats || {}) } }
+        : {}),
       lastUpdate: Date.now()
     };
-    this._cachedData = data;
+    this._pendingUpdates.set(accountId, mergedPatch);
+
+    if (this._cachedData && this._cachedData[accountId]) {
+      this._cachedData[accountId] = {
+        ...this._cachedData[accountId],
+        ...mergedPatch,
+        ...(mergedPatch.stats
+          ? { stats: { ...(this._cachedData[accountId].stats || {}), ...mergedPatch.stats } }
+          : {})
+      };
+    }
     this._scheduleFlush();
   }
 
   unregister(accountId) {
     if (!accountId) return;
-    const data = this.readRegistry();
-    if (data[accountId]) {
-      delete data[accountId];
-      this.writeRegistry(data);
-    }
+    this._pendingUpdates.delete(accountId);
+    this._withFileLock(() => {
+      const data = this._readRegistryFromDisk();
+      if (data[accountId]) {
+        delete data[accountId];
+        this.writeRegistry(data);
+      }
+    });
   }
 
   killAccount(accountId, force = false) {

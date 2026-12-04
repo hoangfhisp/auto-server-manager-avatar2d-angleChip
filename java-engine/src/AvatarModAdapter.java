@@ -2710,9 +2710,9 @@ public class AvatarModAdapter {
         try {
             java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
 
-            // 1. Thu thập bảng màu Palette hợp nhất (Transparent index = 0)
+            // 1. Thu thập bảng màu Palette hợp nhất (Transparent index = 0 dùng sentinel -1 để không đè lên màu đen 0x000000)
             java.util.LinkedHashMap<Integer, Integer> colorMap = new java.util.LinkedHashMap<Integer, Integer>();
-            colorMap.put(0x00000000, 0);
+            colorMap.put(-1, 0);
 
             for (int[] frameRgb : frames) {
                 for (int c : frameRgb) {
@@ -2741,7 +2741,7 @@ public class AvatarModAdapter {
             for (java.util.Map.Entry<Integer, Integer> entry : colorMap.entrySet()) {
                 int idx = entry.getValue();
                 if (idx < paletteSize) {
-                    int rgb = entry.getKey();
+                    int rgb = entry.getKey() < 0 ? 0 : entry.getKey();
                     palette[idx][0] = (rgb >> 16) & 0xFF;
                     palette[idx][1] = (rgb >> 8) & 0xFF;
                     palette[idx][2] = rgb & 0xFF;

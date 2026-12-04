@@ -733,7 +733,7 @@ public class AvatarHeadlessLauncher {
                                     AvatarModAdapter.dismissCurrentDialogOnly();
                                     System.out.println(
                                             "⏳ [CHỜ KẾT NỐI LẠI]: Đang tạm dừng 20 giây trước khi tự động đăng nhập lại...");
-                                    waitBeforeReconnect(20000);
+                                    sleepWithCommandPoll(20000L, stdinLineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
                                     lastLoginAttemptTime = System.currentTimeMillis();
                                     System.out.println(
                                             "🔄 [TỰ ĐỘNG ĐĂNG NHẬP LẠI]: Hết thời gian chờ, bắt đầu kết nối lại máy chủ...");
@@ -767,7 +767,7 @@ public class AvatarHeadlessLauncher {
                                     AvatarModAdapter.dismissCurrentDialogOnly();
                                     System.out.println(
                                             "⏳ [CHỜ KẾT NỐI LẠI]: Đang tạm dừng 20 giây trước khi tự động đăng nhập lại...");
-                                    waitBeforeReconnect(20000);
+                                    sleepWithCommandPoll(20000L, stdinLineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
                                     lastLoginAttemptTime = System.currentTimeMillis();
                                     System.out.println(
                                             "🔄 [TỰ ĐỘNG ĐĂNG NHẬP LẠI]: Hết thời gian chờ, bắt đầu kết nối lại máy chủ...");
@@ -798,7 +798,7 @@ public class AvatarHeadlessLauncher {
                                 AvatarModAdapter.dismissCurrentDialogOnly();
                                 System.out.println(
                                         "⏳ [CHỜ KẾT NỐI LẠI]: Đang tạm dừng 20 giây trước khi tự động đăng nhập lại...");
-                                waitBeforeReconnect(20000);
+                                sleepWithCommandPoll(20000L, stdinLineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
                                 lastLoginAttemptTime = System.currentTimeMillis();
                                 System.out.println(
                                         "🔄 [TỰ ĐỘNG ĐĂNG NHẬP LẠI]: Hết thời gian chờ, bắt đầu kết nối lại máy chủ...");
@@ -822,7 +822,7 @@ public class AvatarHeadlessLauncher {
                                     AvatarModAdapter.dismissCurrentDialogOnly();
                                     System.out.println(
                                             "⏳ [CHỜ KẾT NỐI LẠI]: Đang tạm dừng 20 giây trước khi tự động đăng nhập lại...");
-                                    waitBeforeReconnect(20000);
+                                    sleepWithCommandPoll(20000L, stdinLineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
                                     lastLoginAttemptTime = System.currentTimeMillis();
                                     System.out.println(
                                             "🔄 [TỰ ĐỘNG ĐĂNG NHẬP LẠI]: Hết thời gian chờ, bắt đầu kết nối lại máy chủ...");
@@ -852,7 +852,7 @@ public class AvatarHeadlessLauncher {
                             AvatarModAdapter.dismissCurrentDialogOnly();
                             System.out.println(
                                     "⏳ [CHỜ KẾT NỐI LẠI]: Đang tạm dừng 20 giây trước khi tự động đăng nhập lại...");
-                            waitBeforeReconnect(20000);
+                            sleepWithCommandPoll(20000L, stdinLineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
                             lastLoginAttemptTime = System.currentTimeMillis();
                             System.out.println(
                                     "🔄 [TỰ ĐỘNG ĐĂNG NHẬP LẠI]: Hết thời gian chờ, bắt đầu kết nối lại máy chủ...");

@@ -47,27 +47,14 @@ class ManageRentalAllocationsUseCase {
         defaultType: config.proxyVn?.defaultType || 'SOCKS5'
       }
     };
-
     if (scope === 'config') {
       const files = await this.fileRepo.findAll();
-      return {
-        rules: mergedRules,
-        ...envMeta,
-        availableFiles: files.map(f => ({ id: f.id, name: f.name, modType: f.modType }))
-      };
+      return { rules: mergedRules, ...envMeta, availableFiles: files.map(f => ({ id: f.id, name: f.name, modType: f.modType })) };
     }
-
-    const [files, proxies, vouchers] = await Promise.all([
-      this.fileRepo.findAll(),
-      this.proxyRepo.findAll(),
-      this.voucherRepo.findAll()
-    ]);
-
+    const [files, proxies, vouchers] = await Promise.all([this.fileRepo.findAll(), this.proxyRepo.findAll(), this.voucherRepo.findAll()]);
     const activeVouchers = (vouchers || []).filter(v => !v.deletedAt);
-
     return {
-      rules: mergedRules,
-      ...envMeta,
+      rules: mergedRules, ...envMeta,
       availableFiles: files.map(f => ({ id: f.id, name: f.name, modType: f.modType })),
       availableProxies: proxies.map(p => ({ id: p.id, name: p.name, host: p.host })),
       vouchers: activeVouchers.map(v => v.toPublicJson())
@@ -75,22 +62,16 @@ class ManageRentalAllocationsUseCase {
   }
 
   async listVouchers() {
-    const vouchers = await this.voucherRepo.findAll();
-    const activeVouchers = (vouchers || []).filter(v => !v.deletedAt);
-    return {
-      vouchers: activeVouchers.map(v => v.toPublicJson()),
-      total: activeVouchers.length
-    };
+    const activeVouchers = ((await this.voucherRepo.findAll()) || []).filter(v => !v.deletedAt);
+    return { vouchers: activeVouchers.map(v => v.toPublicJson()), total: activeVouchers.length };
   }
 
   async getVoucherCount() {
     if (typeof this.voucherRepo.countActive === 'function') {
-      const count = await this.voucherRepo.countActive();
-      return { count: Number(count || 0) };
+      return { count: Number((await this.voucherRepo.countActive()) || 0) };
     }
-    const vouchers = await this.voucherRepo.findAll();
-    const count = (vouchers || []).filter(v => !v.deletedAt).length;
-    return { count };
+    const activeVouchers = ((await this.voucherRepo.findAll()) || []).filter(v => !v.deletedAt);
+    return { count: activeVouchers.length };
   }
 
   async updateAllocationRules(newRules, actor = null) {
@@ -147,11 +128,9 @@ class ManageRentalAllocationsUseCase {
     v.validate();
     const existing = await this.voucherRepo.findByCode(v.code, true);
     if (existing) {
-      throw new BadRequestException(
-        existing.deletedAt
-          ? `Mã voucher [${v.code}] đã từng tồn tại và đang được lưu trữ!`
-          : `Mã voucher [${v.code}] đã tồn tại!`
-      );
+      throw new BadRequestException(existing.deletedAt
+        ? `Mã voucher [${v.code}] đã từng tồn tại và đang được lưu trữ!`
+        : `Mã voucher [${v.code}] đã tồn tại!`);
     }
     const saved = await this.voucherRepo.save(v);
     await this._writeAudit(actor, 'VOUCHER_CREATED', 'VOUCHER', v.code, null, typeof saved?.toPublicJson === 'function' ? saved.toPublicJson() : saved);
@@ -224,16 +203,8 @@ class ManageRentalAllocationsUseCase {
     if (!this.auditLogService || typeof this.auditLogService.log !== 'function') return;
     try {
       await this.auditLogService.log({
-        actorId: actor?.actorId || null,
-        actorEmail: actor?.actorEmail || null,
-        actorRole: actor?.actorRole || null,
-        action,
-        targetType,
-        targetId,
-        beforeState,
-        afterState,
-        metadata,
-        ipAddress: actor?.ipAddress || null
+        actorId: actor?.actorId || null, actorEmail: actor?.actorEmail || null, actorRole: actor?.actorRole || null,
+        action, targetType, targetId, beforeState, afterState, metadata, ipAddress: actor?.ipAddress || null
       });
     } catch (e) { }
   }
