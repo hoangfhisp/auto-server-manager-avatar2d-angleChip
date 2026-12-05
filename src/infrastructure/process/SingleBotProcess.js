@@ -143,10 +143,12 @@ class SingleBotProcess extends EventEmitter {
       args.push('-client');
     }
     args.push('-XX:+UseSerialGC');
-    args.push('-XX:-UseBiasedLocking');
-    args.push('-XX:MetaspaceSize=10M');
-    args.push('-XX:MaxMetaspaceSize=28M');
-    args.push('-XX:CompressedClassSpaceSize=8M');
+    if (!isAndroid) {
+      args.push('-XX:-UseBiasedLocking');
+      args.push('-XX:MetaspaceSize=10M');
+      args.push('-XX:MaxMetaspaceSize=28M');
+      args.push('-XX:CompressedClassSpaceSize=8M');
+    }
     args.push('-XX:MinHeapFreeRatio=10');
     args.push('-XX:MaxHeapFreeRatio=25');
     args.push('-XX:-UsePerfData');

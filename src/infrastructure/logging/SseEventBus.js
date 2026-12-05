@@ -62,7 +62,17 @@ class SseEventBus extends EventEmitter {
     const allowedOrigins = testCorsOverride || config?.cors?.allowedOrigins || ['*'];
 
     if (requestOrigin) {
+      let isSameHost = false;
+      try {
+        const reqHostHeader = (req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').split(',')[0].trim().toLowerCase();
+        const originHost = new URL(requestOrigin).host.toLowerCase();
+        if (reqHostHeader && originHost === reqHostHeader) {
+          isSameHost = true;
+        }
+      } catch (e) {}
+
       if (
+        isSameHost ||
         allowedOrigins.includes(requestOrigin) ||
         /^https?:\/\/(localhost|127\.0\.0\.1)(:[0-9]+)?$/.test(requestOrigin)
       ) {

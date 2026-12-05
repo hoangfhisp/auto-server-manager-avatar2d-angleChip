@@ -471,7 +471,7 @@ public class AvatarModAdapter {
     private static boolean avatarStabilized = false;
     private static int avatarExtractCount = 0;
 
-    private static ClassLoader getClassLoader() {
+    public static ClassLoader getClassLoader() {
         MIDlet midlet = MIDletBridge.getCurrentMIDlet();
         return midlet != null ? midlet.getClass().getClassLoader() : null;
     }
@@ -597,14 +597,6 @@ public class AvatarModAdapter {
             }
             Thread.sleep(1000);
             dismissCurrentDialogOnly();
-            try {
-                Field forF = netCls.getField("for");
-                if (forF.getType().equals(boolean.class)
-                        && java.lang.reflect.Modifier.isStatic(forF.getModifiers())) {
-                    forF.setBoolean(null, false);
-                }
-            } catch (Throwable ignored) {
-            }
         } catch (Throwable ignored) {
         }
     }

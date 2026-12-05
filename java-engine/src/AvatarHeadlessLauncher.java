@@ -452,6 +452,12 @@ public class AvatarHeadlessLauncher {
                         }
                     }
 
+                    long clWaitStart = System.currentTimeMillis();
+                    while (AvatarModAdapter.getClassLoader() == null
+                            && System.currentTimeMillis() - clWaitStart < 15000L) {
+                        Thread.sleep(500);
+                    }
+
                     System.out.println("[QUY TRÌNH] 2. Bắt đầu kết nối & đăng nhập tài khoản...");
                     lastLoginAttemptTime = System.currentTimeMillis();
                     AvatarModAdapter.login(customUser, customPass, finalServerId, finalServerName);
@@ -711,7 +717,8 @@ public class AvatarHeadlessLauncher {
 
                             // 4. Các thông báo nạp game bình thường -> Bỏ qua, chờ game nạp xong
                             if (lower.contains("đang lấy dữ liệu") || lower.contains("đang kết nối")
-                                    || lower.contains("đang tải") || lower.contains("xin chờ")
+                                    || lower.contains("đang tải") || lower.contains("đang cập nhật")
+                                    || lower.contains("xin chờ")
                                     || (lower.contains("đang đăng nhập") && !lower.contains("tài khoản đang đăng nhập"))) {
                                 // Cho game nạp tự nhiên, không ngắt vòng lặp
                             } else if (isCurrentlyOnline || (connectedNow && inWorldNow)) {
@@ -776,6 +783,11 @@ public class AvatarHeadlessLauncher {
                                         || lower.contains("socket")
                                         || lower.contains("thất bại");
                                 if (isConnectionErrorPopup) {
+                                    if (lower.contains("mất kết nối")
+                                            && (System.currentTimeMillis() - lastLoginAttemptTime < 3000L)) {
+                                        AvatarModAdapter.dismissCurrentDialogOnly();
+                                        continue;
+                                    }
                                     isCurrentlyOnline = false;
                                     isCurrentlyOnlineHolder[0] = false;
                                     playerNullSince = 0;
@@ -784,6 +796,7 @@ public class AvatarHeadlessLauncher {
                                     System.out.println("[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\""
                                             + currentDialog + " (Thử lại sau 20s)...\"}");
                                     AvatarModAdapter.dismissCurrentDialogOnly();
+                                    AvatarModAdapter.forceResetNetworkSocket();
                                     System.out.println(
                                             "⏳ [CHỜ KẾT NỐI LẠI]: Đang tạm dừng 20 giây trước khi tự động đăng nhập lại...");
                                     sleepWithCommandPoll(20000L, stdinLineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
@@ -865,10 +878,10 @@ public class AvatarHeadlessLauncher {
                         }
 
                         // 2.2.1. Đang ở ngoài màn hình game (chưa online):
-                        // - Nếu socket đã đóng (!connected): Chờ tối đa 25 giây (bao gồm 20s timeout của game) rồi kết nối lại
-                        // - Nếu socket đang kết nối nhưng chưa vào map (!inWorld): Cho phép chờ tối đa 35 giây để game nạp xong
-                        boolean isSocketDead = !connected && (now - lastLoginAttemptTime > 25000L);
-                        boolean isStuckLoading = connected && !inWorld && (now - lastLoginAttemptTime > 35000L);
+                        // - Nếu socket đã đóng (!connected): Chờ tối đa 45 giây (bao gồm timeout của game trên ARM) rồi kết nối lại
+                        // - Nếu socket đang kết nối nhưng chưa vào map (!inWorld): Cho phép chờ tối đa 55 giây để game nạp xong
+                        boolean isSocketDead = !connected && (now - lastLoginAttemptTime > 45000L);
+                        boolean isStuckLoading = connected && !inWorld && (now - lastLoginAttemptTime > 55000L);
 
                         if (!isCurrentlyOnline && (isSocketDead || isStuckLoading)) {
                             isCurrentlyOnline = false;
