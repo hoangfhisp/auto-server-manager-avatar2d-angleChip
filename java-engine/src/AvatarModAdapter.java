@@ -595,8 +595,16 @@ public class AvatarModAdapter {
                 } catch (Throwable ignored) {
                 }
             }
-            Thread.sleep(400);
+            Thread.sleep(1000);
             dismissCurrentDialogOnly();
+            try {
+                Field forF = netCls.getField("for");
+                if (forF.getType().equals(boolean.class)
+                        && java.lang.reflect.Modifier.isStatic(forF.getModifiers())) {
+                    forF.setBoolean(null, false);
+                }
+            } catch (Throwable ignored) {
+            }
         } catch (Throwable ignored) {
         }
     }

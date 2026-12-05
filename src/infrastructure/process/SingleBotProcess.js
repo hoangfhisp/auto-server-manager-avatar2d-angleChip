@@ -106,7 +106,9 @@ class SingleBotProcess extends EventEmitter {
         args.push(`-Davatar.proxyPass=${proxy.password}`);
       }
     }
-    args.push('-Djava.net.useSystemProxies=true');
+    if (process.platform !== 'android') {
+      args.push('-Djava.net.useSystemProxies=true');
+    }
     args.push('-Dhttp.nonProxyHosts=angelchip.net|*.angelchip.net');
     args.push('-Dhttps.nonProxyHosts=angelchip.net|*.angelchip.net');
     args.push('-Djdk.http.auth.tunneling.disabledSchemes=');
@@ -120,6 +122,7 @@ class SingleBotProcess extends EventEmitter {
     const args = [];
     const memoryMb = parseInt(this.globalConfig.maxMemoryMb || 64, 10);
     const ultraLowThreads = Boolean(this.globalConfig.botUltraLowThreads || process.env.BOT_ULTRA_LOW_THREADS === 'true');
+    const isAndroid = process.platform === 'android';
 
     // =========================================================================
     // TỐI ƯU HÓA CHO LINUX CPANEL (LVE/NPROC), VPS & WINDOWS (JDK 8 / JDK 17)
@@ -127,12 +130,18 @@ class SingleBotProcess extends EventEmitter {
     //    nén Metaspace & CompressedClassSpaceSize (mặc định HotSpot giữ 1GB Virtual Mem).
     // 2. Tối ưu Luồng (Threads): SerialGC đơn luồng, ActiveProcessorCount=1, tối đa 1 JIT thread
     //    (hoặc -Xint cắt hẳn JIT thread nếu bật BOT_ULTRA_LOW_THREADS=true).
+    // 3. Android/Termux ARM32 (OpenJDK 17): giữ stack -Xss256k, CodeCache 24M, không ép
+    //    -client / ActiveProcessorCount=1 để tránh nghẽn luồng socket & game tick.
     // =========================================================================
     args.push('-XX:+IgnoreUnrecognizedVMOptions');
+    args.push('-Djava.net.preferIPv4Stack=true');
+    args.push('-Djava.net.preferIPv6Addresses=false');
     args.push(`-Xmx${memoryMb}M`);
-    args.push('-Xms8M');
-    args.push('-Xss160k');
-    args.push('-client');
+    args.push(isAndroid ? '-Xms16M' : '-Xms8M');
+    args.push(isAndroid ? '-Xss256k' : '-Xss160k');
+    if (!isAndroid) {
+      args.push('-client');
+    }
     args.push('-XX:+UseSerialGC');
     args.push('-XX:-UseBiasedLocking');
     args.push('-XX:MetaspaceSize=10M');
@@ -141,7 +150,9 @@ class SingleBotProcess extends EventEmitter {
     args.push('-XX:MinHeapFreeRatio=10');
     args.push('-XX:MaxHeapFreeRatio=25');
     args.push('-XX:-UsePerfData');
-    args.push('-XX:ActiveProcessorCount=1');
+    if (!isAndroid) {
+      args.push('-XX:ActiveProcessorCount=1');
+    }
     args.push('-Djava.util.concurrent.ForkJoinPool.common.parallelism=1');
 
     if (ultraLowThreads) {
@@ -150,7 +161,7 @@ class SingleBotProcess extends EventEmitter {
       args.push('-XX:TieredStopAtLevel=1');
       args.push('-XX:CICompilerCount=1');
       args.push('-XX:InitialCodeCacheSize=1M');
-      args.push('-XX:ReservedCodeCacheSize=4M');
+      args.push(isAndroid ? '-XX:ReservedCodeCacheSize=24M' : '-XX:ReservedCodeCacheSize=4M');
     }
 
     // Tắt triệt để toàn bộ Graphic AWT/2D pipeline không dùng trong chế độ Headless

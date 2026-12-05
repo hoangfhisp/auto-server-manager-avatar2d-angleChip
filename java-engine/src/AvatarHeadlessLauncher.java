@@ -756,7 +756,26 @@ public class AvatarHeadlessLauncher {
                                 if ((lower.contains("tài khoản đang đăng nhập") || lower.contains("đang online"))
                                         && (System.currentTimeMillis() - lastLoginAttemptTime < 15000L)) {
                                     AvatarModAdapter.dismissCurrentDialogOnly();
-                                } else {
+                                    continue;
+                                }
+                                boolean isConnectionErrorPopup = lower.contains("mất kết nối")
+                                        || lower.contains("kết nối thất bại")
+                                        || lower.contains("không thể kết nối")
+                                        || lower.contains("lỗi kết nối")
+                                        || lower.contains("bảo trì")
+                                        || lower.contains("quá tải")
+                                        || lower.contains("nơi khác")
+                                        || lower.contains("khác đăng nhập")
+                                        || lower.contains("máy khác")
+                                        || lower.contains("người đăng nhập")
+                                        || lower.contains("phiên làm việc")
+                                        || lower.contains("quá nhanh")
+                                        || lower.contains("tài khoản đang đăng nhập")
+                                        || lower.contains("đang online")
+                                        || lower.contains("timeout")
+                                        || lower.contains("socket")
+                                        || lower.contains("thất bại");
+                                if (isConnectionErrorPopup) {
                                     isCurrentlyOnline = false;
                                     isCurrentlyOnlineHolder[0] = false;
                                     playerNullSince = 0;
@@ -774,6 +793,9 @@ public class AvatarHeadlessLauncher {
                                     AvatarModAdapter.login(customUser, customPass, finalServerId, finalServerName);
                                     continue;
                                 }
+                                // Popup thông tin khác (vd: lượt giải captcha còn lại, mã PIN chính xác...) -> Tự đóng, không ngắt socket
+                                AvatarModAdapter.dismissCurrentDialogOnly();
+                                continue;
                             }
                         }
 
@@ -784,6 +806,14 @@ public class AvatarHeadlessLauncher {
 
                         // 2.2.0. Phát hiện nhân vật bị ĐĂNG XUẤT hoặc ĐÓNG SOCKET MẤT KẾT NỐI
                         if (isCurrentlyOnline) {
+                            if (!connected) {
+                                // Xác nhận lại sau 1 giây để tránh báo giả khi CPU chậm đang chuyển map
+                                try {
+                                    Thread.sleep(1000L);
+                                } catch (InterruptedException ignored) {
+                                }
+                                connected = AvatarModAdapter.isNetworkConnected();
+                            }
                             if (!connected) {
                                 // Socket thực sự đã đóng
                                 isCurrentlyOnline = false;
