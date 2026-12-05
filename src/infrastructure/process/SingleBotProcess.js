@@ -134,6 +134,7 @@ class SingleBotProcess extends EventEmitter {
     //    -client / ActiveProcessorCount=1 để tránh nghẽn luồng socket & game tick.
     // =========================================================================
     args.push('-XX:+IgnoreUnrecognizedVMOptions');
+    args.push('-Dsun.reflect.noInflation=true');
     args.push('-Djava.net.preferIPv4Stack=true');
     args.push('-Djava.net.preferIPv6Addresses=false');
     args.push(`-Xmx${memoryMb}M`);
