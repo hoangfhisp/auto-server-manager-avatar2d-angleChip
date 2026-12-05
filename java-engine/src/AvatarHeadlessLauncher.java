@@ -737,6 +737,7 @@ public class AvatarHeadlessLauncher {
                                     AvatarModAdapter.resetKeepAliveState();
                                     System.out.println("[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\""
                                             + currentDialog + " (Thử lại sau 20s)...\"}");
+                                    System.out.println("🔍 [NET_DEBUG] (on_error_popup): " + AvatarModAdapter.getNetworkDebugInfo());
                                     AvatarModAdapter.dismissCurrentDialogOnly();
                                     System.out.println(
                                             "⏳ [CHỜ KẾT NỐI LẠI]: Đang tạm dừng 20 giây trước khi tự động đăng nhập lại...");
@@ -795,6 +796,7 @@ public class AvatarHeadlessLauncher {
                                     AvatarModAdapter.resetKeepAliveState();
                                     System.out.println("[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\""
                                             + currentDialog + " (Thử lại sau 20s)...\"}");
+                                    System.out.println("🔍 [NET_DEBUG] (on_error_popup): " + AvatarModAdapter.getNetworkDebugInfo());
                                     AvatarModAdapter.dismissCurrentDialogOnly();
                                     AvatarModAdapter.forceResetNetworkSocket();
                                     System.out.println(
@@ -836,6 +838,7 @@ public class AvatarHeadlessLauncher {
                                 AvatarModAdapter.resetKeepAliveState();
                                 System.out.println(
                                         "⚠️ [ĐÓNG SOCKET / MẤT KẾT NỐI]: Socket đã đóng hoặc mất kết nối máy chủ!");
+                                System.out.println("🔍 [NET_DEBUG] (on_socket_closed): " + AvatarModAdapter.getNetworkDebugInfo());
                                 System.out.println(
                                         "[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\"Mất kết nối / Đóng socket, đang đăng nhập lại sau 20s...\"}");
                                 AvatarModAdapter.dismissCurrentDialogOnly();
@@ -890,6 +893,7 @@ public class AvatarHeadlessLauncher {
                             lastReportedPopupText = null;
                             AvatarModAdapter.resetKeepAliveState();
                             System.out.println("⚠️ [CHƯA VÀO ĐƯỢC GAME]: Tự động kết nối lại sau 20 giây...");
+                            System.out.println("🔍 [NET_DEBUG] (on_not_in_game): " + AvatarModAdapter.getNetworkDebugInfo());
                             System.out.println(
                                     "[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\"Đang kết nối lại máy chủ sau 20s...\"}");
                             AvatarModAdapter.dismissCurrentDialogOnly();
@@ -975,6 +979,7 @@ public class AvatarHeadlessLauncher {
 
                                 // 2. Kích hoạt cơ chế tự động Giữ kết nối có sẵn của Game Mod
                                 AvatarModAdapter.enableBuiltinKeepAlive();
+                                System.out.println("🔍 [NET_DEBUG] (after_online): " + AvatarModAdapter.getNetworkDebugInfo());
 
                                 // 3. Tự động khôi phục Auto đã chạy trước đó sau khi đăng nhập / kết nối lại thành công (CHỈ KHI CHƯA HOÀN THÀNH MỤC TIÊU)
                                 if (persistentAutoHolder[0] != null && !persistentAutoHolder[0].trim().isEmpty() && !AvatarModAdapter.isTargetReached()) {

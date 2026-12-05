@@ -699,7 +699,9 @@ public class AvatarModAdapter {
                 }
             }
 
-            if (loginInstance != null) {
+            if (loginInstance == null) {
+                System.err.println("⚠️ [LOGIN_DEBUG]: loginInstance is null for " + schema.loginClassName);
+            } else {
                 try {
                     Method tryMethod = loginCls.getMethod("try");
                     tryMethod.invoke(loginInstance);
@@ -718,15 +720,20 @@ public class AvatarModAdapter {
                 if (!finalUser.isEmpty() && !finalPass.isEmpty()) {
                     System.out.println("🚀 [KẾT NỐI]: Đang kết nối tới Server [" + serverName
                             + "] & đăng nhập nick [" + finalUser + "]...");
+                    boolean invokedLogin = false;
                     for (Method m : loginCls.getDeclaredMethods()) {
                         if (m.getName().equals(schema.loginMethodName) && m.getParameterCount() == 2) {
                             Class<?>[] pts = m.getParameterTypes();
                             if (pts[0].equals(String.class) && pts[1].equals(String.class)) {
                                 m.setAccessible(true);
                                 m.invoke(loginInstance, finalUser, finalPass);
+                                invokedLogin = true;
                                 return true;
                             }
                         }
+                    }
+                    if (!invokedLogin) {
+                        System.err.println("⚠️ [LOGIN_DEBUG]: No 2-String method '" + schema.loginMethodName + "' found on " + schema.loginClassName);
                     }
                 }
             }
@@ -798,6 +805,95 @@ public class AvatarModAdapter {
         } catch (Throwable ignored) {
         }
         return null;
+    }
+
+    public static String getNetworkDebugInfo() {
+        StringBuilder sb = new StringBuilder();
+        try {
+            ClassLoader cl = getClassLoader();
+            ModSchema schema = getCurrentSchema();
+            if (cl == null || schema == null || schema.networkClassName == null) {
+                return "cl_or_schema_null";
+            }
+            Class<?> netCls = cl.loadClass(schema.networkClassName);
+            sb.append("cls=").append(schema.networkClassName);
+            Object netInst = null;
+            for (Method m : netCls.getDeclaredMethods()) {
+                if (m.getName().equals(schema.networkSingletonMethod) && m.getParameterCount() == 0
+                        && java.lang.reflect.Modifier.isStatic(m.getModifiers()) && m.getReturnType().equals(netCls)) {
+                    netInst = m.invoke(null);
+                    break;
+                }
+            }
+            try {
+                Field forF = netCls.getField("for");
+                sb.append(" for=").append(forF.getBoolean(null));
+            } catch (Throwable ignored) {}
+
+            if (netInst != null) {
+                for (Field f : netCls.getDeclaredFields()) {
+                    f.setAccessible(true);
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                    Class<?> ft = f.getType();
+                    if (ft.equals(boolean.class)) {
+                        sb.append(" ").append(f.getName()).append("=").append(f.getBoolean(netInst));
+                    } else if (Thread.class.isAssignableFrom(ft)) {
+                        Thread t = (Thread) f.get(netInst);
+                        sb.append(" thr(").append(f.getName()).append(")=")
+                          .append(t == null ? "null" : (t.isAlive() + "/" + t.getState()));
+                    } else if (ft.getName().contains("SocketConnection")) {
+                        Object sc = f.get(netInst);
+                        if (sc == null) {
+                            sb.append(" sock=null");
+                        } else {
+                            sb.append(" sock=").append(sc.getClass().getSimpleName());
+                            try {
+                                Field sf = sc.getClass().getDeclaredField("socket");
+                                sf.setAccessible(true);
+                                java.net.Socket js = (java.net.Socket) sf.get(sc);
+                                if (js == null) {
+                                    sb.append("(raw=null)");
+                                } else {
+                                    sb.append("(conn=").append(js.isConnected())
+                                      .append(",closed=").append(js.isClosed())
+                                      .append(",inShut=").append(js.isInputShutdown())
+                                      .append(",outShut=").append(js.isOutputShutdown())
+                                      .append(",remote=").append(js.getRemoteSocketAddress())
+                                      .append(")");
+                                }
+                            } catch (Throwable t) {
+                                sb.append("(err=").append(t.getClass().getSimpleName()).append(")");
+                            }
+                        }
+                    } else if (!ft.isPrimitive() && !ft.equals(String.class) && !ft.equals(netCls)) {
+                        try {
+                            Object sub = f.get(netInst);
+                            if (sub != null) {
+                                for (Field sf : sub.getClass().getDeclaredFields()) {
+                                    if (java.util.Vector.class.isAssignableFrom(sf.getType())) {
+                                        sf.setAccessible(true);
+                                        java.util.Vector<?> vec = (java.util.Vector<?>) sf.get(sub);
+                                        sb.append(" q=").append(vec == null ? "null" : vec.size());
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            }
+            try {
+                Class<?> gsCls = cl.loadClass("gs");
+                Object gsInst = gsCls.getMethod("do").invoke(null);
+                if (gsInst != null) {
+                    sb.append(" ka=").append(gsCls.getField("case").getBoolean(gsInst));
+                }
+            } catch (Throwable ignored) {}
+            sb.append(" inWorld=").append(isPlayerInWorld(cl, schema));
+            sb.append(" onLogin=").append(isOnLoginScreen(cl, schema));
+        } catch (Throwable t) {
+            sb.append(" err=").append(t.getClass().getSimpleName()).append(":").append(t.getMessage());
+        }
+        return sb.toString();
     }
 
     public static boolean isOnLoginScreen(ClassLoader cl, ModSchema schema) {
