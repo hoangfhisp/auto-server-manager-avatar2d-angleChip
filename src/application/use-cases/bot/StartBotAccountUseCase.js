@@ -29,6 +29,9 @@ class StartBotAccountUseCase {
   }
 
   async execute(accountId, options = {}) {
+    if (this.multiBotManager.isShuttingDown) {
+      return { success: false, message: 'Hệ thống đang khởi động lại, không thể khởi chạy bot mới lúc này.' };
+    }
     if (this.startingLocks.has(accountId)) {
       return { success: true, message: `Tài khoản đang trong tiến trình khởi chạy, xin chờ...` };
     }
@@ -238,7 +241,10 @@ class StartBotAccountUseCase {
       });
     });
 
-      // Double check before spawning in case a process was already attached
+      // Double check before spawning in case a process was already attached or shutdown began
+      if (this.multiBotManager.isShuttingDown) {
+        return { success: false, message: 'Hệ thống đang khởi động lại, đã hủy khởi chạy bot.' };
+      }
       if (this.multiBotManager.isAccountRunning(accountId)) {
         return { success: true, message: `Tài khoản [${account.username}] đang chạy rồi.` };
       }

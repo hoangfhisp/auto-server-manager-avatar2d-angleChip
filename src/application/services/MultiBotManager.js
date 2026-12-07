@@ -25,6 +25,8 @@ class MultiBotManager extends EventEmitter {
 
     this.runningBots = new Map(); // Local worker Map: accountId -> SingleBotProcess
     this.runningAutoMap = new Map(); // accountId -> active autoType (persisted across server restarts)
+    this.isShuttingDown = false;
+    this._inFlightStarts = new Set();
     this.processRegistry = new ProcessRegistry();
     this.ipcBus = sseEventBus && sseEventBus.getIpcBus ? sseEventBus.getIpcBus() : new CrossProcessBus();
 
@@ -104,7 +106,16 @@ class MultiBotManager extends EventEmitter {
   }
 
   async startAccount(accountId, options = {}) {
-    return this.startBotUseCase.execute(accountId, options);
+    if (this.isShuttingDown) {
+      return { success: false, message: 'Hệ thống đang khởi động lại, không thể khởi chạy bot mới lúc này.' };
+    }
+    const startPromise = Promise.resolve().then(() => this.startBotUseCase.execute(accountId, options));
+    this._inFlightStarts.add(startPromise);
+    try {
+      return await startPromise;
+    } finally {
+      this._inFlightStarts.delete(startPromise);
+    }
   }
 
   async stopAccount(accountId) {
@@ -508,17 +519,14 @@ class MultiBotManager extends EventEmitter {
   }
 
   async detachAndStopLocalProcessesForRestart(timeoutMs = 2000) {
-    const entries = Array.from(this.runningBots.entries()).map(([accId, botProcess]) => ({
-      accId,
-      botProcess,
-      pid: botProcess?.child?.pid || null,
-      child: botProcess?.child || null
-    }));
+    this.isShuttingDown = true;
 
-    for (const entry of entries) {
-      try {
-        entry.botProcess.stop(true);
-      } catch (e) {}
+    if (this._inFlightStarts.size > 0) {
+      const drainBudgetMs = Math.min(timeoutMs, 1000);
+      await Promise.race([
+        Promise.allSettled(Array.from(this._inFlightStarts)),
+        new Promise((resolve) => setTimeout(resolve, drainBudgetMs))
+      ]);
     }
 
     const waitForPidExit = (pid, child, maxWaitMs) => {
@@ -554,19 +562,39 @@ class MultiBotManager extends EventEmitter {
       });
     };
 
-    await Promise.all(entries.map((entry) => waitForPidExit(entry.pid, entry.child, timeoutMs)));
+    while (this.runningBots.size > 0) {
+      const entries = Array.from(this.runningBots.entries()).map(([accId, botProcess]) => ({
+        accId,
+        botProcess,
+        pid: botProcess?.child?.pid || null,
+        startTime: botProcess?.startTime || null,
+        child: botProcess?.child || null
+      }));
 
-    for (const entry of entries) {
-      if (entry.pid && ProcessRegistry.isPidAlive(entry.pid)) {
-        ProcessRegistry.killPid(entry.pid, true);
-        await waitForPidExit(entry.pid, entry.child, 200);
+      for (const entry of entries) {
+        if (this.runningBots.get(entry.accId) === entry.botProcess) {
+          this.runningBots.delete(entry.accId);
+        }
+        try {
+          entry.botProcess.stop(true);
+        } catch (e) {}
       }
-      if (!entry.pid || !ProcessRegistry.isPidAlive(entry.pid)) {
-        this.processRegistry.unregister(entry.accId);
+
+      await Promise.all(entries.map((entry) => waitForPidExit(entry.pid, entry.child, timeoutMs)));
+
+      for (const entry of entries) {
+        if (entry.pid && ProcessRegistry.isPidAlive(entry.pid)) {
+          ProcessRegistry.killPid(entry.pid, true);
+          await waitForPidExit(entry.pid, entry.child, 200);
+        }
+        if (!entry.pid || !ProcessRegistry.isPidAlive(entry.pid)) {
+          this.processRegistry.unregister(entry.accId, {
+            pid: entry.pid,
+            startTime: entry.startTime
+          });
+        }
       }
     }
-
-    this.runningBots.clear();
   }
 }
 

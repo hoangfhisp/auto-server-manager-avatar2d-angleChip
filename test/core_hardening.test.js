@@ -537,6 +537,51 @@ describe('Core Hardening & Reliability Tests', () => {
       assert.match(appCtxSrc, /STATS_COMPARE_KEYS[\s\S]*'avatarUrl'/);
       assert.match(appCtxSrc, /STATS_COMPARE_KEYS\.every\(\(k\)\s*=>\s*prevLiveStats\[k\]\s*===\s*mergedStats\[k\]\)/);
     });
+
+    it('MultiBotManager blocks new starts during shutdown, drains in-flight starts, and unregisters with pid/startTime guard', async () => {
+      const MultiBotManager = require('../src/application/services/MultiBotManager');
+      const ProcessRegistry = require('../src/infrastructure/process/ProcessRegistry');
+      const mgr = new MultiBotManager(null, null, null, null, { getIpcBus: () => ({ on: () => {} }) });
+
+      const unregisterCalls = [];
+      let stoppedInFlight = false;
+      mgr.processRegistry = {
+        unregister: (id, expected) => unregisterCalls.push({ id, expected }),
+        getActiveBots: () => ({})
+      };
+
+      const origIsAlive = ProcessRegistry.isPidAlive;
+      ProcessRegistry.isPidAlive = () => false;
+
+      mgr.startBotUseCase = {
+        execute: async (accId) => {
+          await new Promise((r) => setTimeout(r, 30));
+          mgr.runningBots.set(accId, {
+            child: { pid: 333333 },
+            startTime: 98765,
+            stop: () => { stoppedInFlight = true; }
+          });
+          return { success: true };
+        }
+      };
+
+      try {
+        const inFlight = mgr.startAccount('acc-inflight');
+        const shutdownPromise = mgr.detachAndStopLocalProcessesForRestart(200);
+        const rejectedStart = await mgr.startAccount('acc-new');
+
+        assert.strictEqual(rejectedStart.success, false);
+        await Promise.all([inFlight, shutdownPromise]);
+
+        assert.strictEqual(stoppedInFlight, true);
+        assert.strictEqual(mgr.runningBots.size, 0);
+        assert.deepStrictEqual(unregisterCalls, [
+          { id: 'acc-inflight', expected: { pid: 333333, startTime: 98765 } }
+        ]);
+      } finally {
+        ProcessRegistry.isPidAlive = origIsAlive;
+      }
+    });
   });
 
 });

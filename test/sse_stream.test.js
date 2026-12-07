@@ -322,28 +322,40 @@ describe('Server-Sent Events (SSE) Live Stream Test Suite (GET /api/events)', ()
       };
     };
 
-    const sameHostRes = makeRes();
-    const handledSame = corsMiddleware({
-      method: 'OPTIONS',
-      headers: {
-        origin: 'https://demo.trycloudflare.com',
-        'x-forwarded-host': 'demo.trycloudflare.com'
-      }
-    }, sameHostRes);
-    assert.equal(handledSame, true);
-    assert.equal(sameHostRes.statusCode, 204);
-    assert.equal(sameHostRes.headers['Access-Control-Allow-Origin'], 'https://demo.trycloudflare.com');
+    const config = require('../config');
+    const prevCorsDesc = Object.getOwnPropertyDescriptor(config, 'cors');
+    Object.defineProperty(config, 'cors', {
+      configurable: true,
+      get: () => ({ allowedOrigins: ['https://allowed.example.com'] })
+    });
+    try {
+      const sameHostRes = makeRes();
+      const handledSame = corsMiddleware({
+        method: 'OPTIONS',
+        headers: {
+          origin: 'https://demo.trycloudflare.com',
+          'x-forwarded-host': 'demo.trycloudflare.com'
+        }
+      }, sameHostRes);
+      assert.equal(handledSame, true);
+      assert.equal(sameHostRes.statusCode, 204);
+      assert.equal(sameHostRes.headers['Access-Control-Allow-Origin'], 'https://demo.trycloudflare.com');
 
-    const foreignRes = makeRes();
-    const handledForeign = corsMiddleware({
-      method: 'OPTIONS',
-      headers: {
-        origin: 'https://evil.example.com',
-        host: 'demo.trycloudflare.com'
+      const foreignRes = makeRes();
+      const handledForeign = corsMiddleware({
+        method: 'OPTIONS',
+        headers: {
+          origin: 'https://evil.example.com',
+          host: 'demo.trycloudflare.com'
+        }
+      }, foreignRes);
+      assert.equal(handledForeign, true);
+      assert.equal(foreignRes.statusCode, 403);
+    } finally {
+      if (prevCorsDesc) {
+        Object.defineProperty(config, 'cors', prevCorsDesc);
       }
-    }, foreignRes);
-    assert.equal(handledForeign, true);
-    assert.equal(foreignRes.statusCode, 403);
+    }
   });
 
   it('SSE-009: flushes >= 4KB proxy padding + retry:3000 + connected immediately for Admin and USER', async () => {
