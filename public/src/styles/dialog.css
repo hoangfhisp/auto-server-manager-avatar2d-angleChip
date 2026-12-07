@@ -14,6 +14,7 @@
   justify-content: center;
   z-index: 10060;
   padding: 20px;
+  overscroll-behavior: contain;
   animation: appleFadeIn 0.18s var(--ease-apple);
 }
 
@@ -23,8 +24,6 @@
 
 .dialog-card {
   background: var(--glass-card);
-  backdrop-filter: var(--blur-deep);
-  -webkit-backdrop-filter: var(--blur-deep);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-lg);
   max-width: 440px;

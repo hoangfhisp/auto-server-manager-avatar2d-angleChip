@@ -2,7 +2,7 @@
  * ServerLimitBanner Component (Presentation Layer)
  * Porsche & Apple Precision Capacity Monitor (Inside Sidebar)
  */
-window.ServerLimitBanner = function ServerLimitBanner({
+window.ServerLimitBanner = React.memo(function ServerLimitBanner({
   runningHm = 0,
   runningDk = 0,
   runningTotal = 0,
@@ -43,4 +43,4 @@ window.ServerLimitBanner = function ServerLimitBanner({
       </div>
     </div>
   );
-};
+});

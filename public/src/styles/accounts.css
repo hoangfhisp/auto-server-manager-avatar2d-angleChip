@@ -332,7 +332,6 @@
   background: var(--glass-matrix-bg);
   border: 1px solid var(--glass-border-subtle);
   border-radius: var(--radius-md);
-  backdrop-filter: var(--blur-base);
 }
 
 .limit-stat-item {
@@ -455,7 +454,7 @@
   z-index: 1;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  transition: var(--transition-normal);
+  transition: background-color 0.25s var(--ease-apple), border-color 0.25s var(--ease-apple), transform 0.25s var(--ease-apple), box-shadow 0.25s var(--ease-apple);
 }
 
 .account-card-item:hover {
@@ -1259,7 +1258,7 @@
   width: 100%;
   gap: 4px;
   border: 1px solid var(--glass-border);
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
 }
 
 [data-theme="light"] .btn-auto-trigger {
@@ -1270,6 +1269,12 @@
 [data-theme="light"] .btn-auto-trigger:hover {
   border-color: rgba(0, 0, 0, 0.22);
   background: #f0f0f2;
+}
+
+.btn-auto-trigger.btn-active {
+  background: rgba(10, 132, 255, 0.16);
+  border-color: rgba(10, 132, 255, 0.55);
+  color: var(--apple-blue);
 }
 
 [data-theme="light"] .btn-auto-trigger.btn-active {

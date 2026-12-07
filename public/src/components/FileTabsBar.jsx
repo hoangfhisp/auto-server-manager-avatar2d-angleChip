@@ -2,7 +2,7 @@
  * FileTabsBar Component (Presentation Layer)
  * Porsche & Apple Precision Sidebar File Item Cards
  */
-window.FileTabsBar = function FileTabsBar({
+window.FileTabsBar = React.memo(function FileTabsBar({
   files = [],
   activeFileId,
   onSwitchFile
@@ -59,4 +59,8 @@ window.FileTabsBar = function FileTabsBar({
       </div>
     </div>
   );
-};
+}, (prev, next) =>
+  prev.files === next.files &&
+  prev.activeFileId === next.activeFileId &&
+  prev.onSwitchFile === next.onSwitchFile
+);

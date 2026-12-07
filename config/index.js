@@ -64,7 +64,9 @@ const config = {
 
   cors: {
     allowedOrigins: (() => {
-      const origins = env.getArray('CORS_ALLOWED_ORIGINS');
+      const origins = env.getArray('CORS_ALLOWED_ORIGINS')
+        .map(o => (o === '*' ? '*' : String(o).trim().replace(/\/+$/, '')))
+        .filter(Boolean);
       if (origins.length > 0) return origins;
       return env.isProd ? [] : ['*'];
     })()

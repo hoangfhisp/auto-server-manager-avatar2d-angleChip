@@ -52,7 +52,10 @@
      * Requests new Access Token using HttpOnly Refresh Token Cookie
      */
     async refresh() {
-      const res = await http().post('/api/auth/refresh', {});
+      const execRefresh = () => http().post('/api/auth/refresh', {});
+      const res = window.runWithRefreshLock
+        ? await window.runWithRefreshLock(execRefresh)
+        : await execRefresh();
       if (res && res.success && res.data && res.data.accessToken) {
         tm().setAccessToken(res.data.accessToken);
       }

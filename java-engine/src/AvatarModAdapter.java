@@ -45,6 +45,8 @@ public class AvatarModAdapter {
         public String autoType = "";
         public String farmingCountdown = "--:--";
         public String sellOreTime = "--:--";
+        public long farmingRemainingMs = -1L;
+        public long sellOreRemainingMs = -1L;
         public int currentZone = 0;
         public String startedAt = "";
         public String expiresAt = "Vĩnh viễn";
@@ -75,7 +77,8 @@ public class AvatarModAdapter {
                     "\",\"isAutoRunning\":" + isAutoRunning + ",\"autoType\":\"" + autoType +
                     "\",\"sellOreTime\":\"" + sellOreTime + "\",\"currentZone\":" + currentZone +
                     ",\"farmingTime\":\"" + farmingCountdown + "\",\"farmingCountdown\":\"" + farmingCountdown +
-                    "\",\"startedAt\":\"" + startStr + "\",\"expiresAt\":\"" + expStr +
+                    "\",\"farmingRemainingMs\":" + farmingRemainingMs + ",\"sellOreRemainingMs\":" + sellOreRemainingMs +
+                    ",\"startedAt\":\"" + startStr + "\",\"expiresAt\":\"" + expStr +
                     "\",\"isTargetReached\":" + isTargetReached + ",\"targetReachedReason\":\""
                     + (targetReachedReason != null ? targetReachedReason : "") + "\""
                     + ",\"startedTs\":" + startedTs
@@ -463,6 +466,7 @@ public class AvatarModAdapter {
     private static boolean wasInFarmFish = false;
     private static long lastKnownDiamondTargetMs = 0L;
     private static long lastKnownFishTargetMs = 0L;
+    private static volatile boolean farmPlotDataStale = false;
     private static Object cachedDiamondInstance = null;
     private static Object cachedFishInstance = null;
     private static String cachedAvatarBase64 = null;
@@ -471,9 +475,52 @@ public class AvatarModAdapter {
     private static boolean avatarStabilized = false;
     private static int avatarExtractCount = 0;
 
-    private static ClassLoader getClassLoader() {
+    private static volatile ClassLoader lastPatchedClassLoader = null;
+
+    private static void patchMidletClassLoaderIfNeeded(ClassLoader cl) {
+        if (cl == null || cl == lastPatchedClassLoader) {
+            return;
+        }
+        if ("org.microemu.app.classloader.MIDletClassLoader".equals(cl.getClass().getName())) {
+            try {
+                Method disablePre = cl.getClass().getMethod("disableClassPreporcessing", String.class);
+                String[] reflectClasses = new String[] {
+                        "jdk.internal.reflect.MethodAccessorImpl",
+                        "jdk.internal.reflect.MethodAccessor",
+                        "jdk.internal.reflect.ConstructorAccessorImpl",
+                        "jdk.internal.reflect.ConstructorAccessor",
+                        "jdk.internal.reflect.SerializationConstructorAccessorImpl",
+                        "jdk.internal.reflect.MagicAccessorImpl",
+                        "jdk.internal.reflect.DelegatingClassLoader",
+                        "jdk.internal.reflect.FieldAccessorImpl",
+                        "jdk.internal.reflect.FieldAccessor"
+                };
+                for (String clsName : reflectClasses) {
+                    disablePre.invoke(cl, clsName);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        lastPatchedClassLoader = cl;
+    }
+
+    public static String getCurrentMidletName() {
+        try {
+            MIDlet midlet = MIDletBridge.getCurrentMIDlet();
+            return midlet != null ? midlet.getClass().getName() : "null";
+        } catch (Throwable t) {
+            return "unknown";
+        }
+    }
+
+    public static ClassLoader getClassLoader() {
         MIDlet midlet = MIDletBridge.getCurrentMIDlet();
-        return midlet != null ? midlet.getClass().getClassLoader() : null;
+        if (midlet == null || "org.microemu.app.launcher.Launcher".equals(midlet.getClass().getName())) {
+            return null;
+        }
+        ClassLoader cl = midlet.getClass().getClassLoader();
+        patchMidletClassLoaderIfNeeded(cl);
+        return cl;
     }
 
     /**
@@ -527,10 +574,35 @@ public class AvatarModAdapter {
     // 1. ĐĂNG NHẬP (LOGIN)
     // =========================================================================
 
-    public static void forceResetNetworkSocket() {
+    public static void cancelModAutoReconnect() {
         ClassLoader cl = getClassLoader();
         if (cl == null)
             return;
+        try {
+            Class<?> geCls = cl.loadClass("ge");
+            if (!Runnable.class.isAssignableFrom(geCls))
+                return;
+            String[] fields = new String[] { "for", "if", "do" };
+            boolean[] values = new boolean[] { true, false, false };
+            for (int i = 0; i < fields.length; i++) {
+                try {
+                    Field f = geCls.getField(fields[i]);
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) && f.getType() == boolean.class) {
+                        f.setBoolean(null, values[i]);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void forceResetNetworkSocket() {
+        farmPlotDataStale = true;
+        ClassLoader cl = getClassLoader();
+        if (cl == null)
+            return;
+        cancelModAutoReconnect();
         ModSchema schema = getCurrentSchema();
         if (schema == null || schema.networkClassName == null)
             return;
@@ -595,7 +667,7 @@ public class AvatarModAdapter {
                 } catch (Throwable ignored) {
                 }
             }
-            Thread.sleep(400);
+            Thread.sleep(1000);
             dismissCurrentDialogOnly();
         } catch (Throwable ignored) {
         }
@@ -603,10 +675,14 @@ public class AvatarModAdapter {
 
     public static boolean login(String username, String password, int serverId, String serverName) {
         ClassLoader cl = getClassLoader();
-        if (cl == null)
+        if (cl == null) {
+            System.err.println("⚠️ [LOGIN_DEBUG]: Game MIDlet ClassLoader chưa sẵn sàng (current=" + getCurrentMidletName() + ")");
             return false;
+        }
 
         ModSchema schema = getCurrentSchema();
+        cancelModAutoReconnect();
+        farmPlotDataStale = true;
         // Bảo vệ tuyệt đối: Nếu socket đang sống và nhân vật đã ở trong game, KHÔNG reset socket / không đăng nhập đè gây văng nick!
         Boolean curSock = getSocketConnectionStatus(cl, schema);
         if (Boolean.TRUE.equals(curSock) && isPlayerInWorld(cl, schema)) {
@@ -614,6 +690,7 @@ public class AvatarModAdapter {
         }
 
         forceResetNetworkSocket();
+        cancelModAutoReconnect();
         sessionBaselineCoins = -1; // Reset mốc xu ban đầu khi bắt đầu phiên đăng nhập mới
 
         String finalUser = (username != null && !username.isEmpty()) ? username : "";
@@ -699,7 +776,9 @@ public class AvatarModAdapter {
                 }
             }
 
-            if (loginInstance != null) {
+            if (loginInstance == null) {
+                System.err.println("⚠️ [LOGIN_DEBUG]: loginInstance is null for " + schema.loginClassName);
+            } else {
                 try {
                     Method tryMethod = loginCls.getMethod("try");
                     tryMethod.invoke(loginInstance);
@@ -718,15 +797,20 @@ public class AvatarModAdapter {
                 if (!finalUser.isEmpty() && !finalPass.isEmpty()) {
                     System.out.println("🚀 [KẾT NỐI]: Đang kết nối tới Server [" + serverName
                             + "] & đăng nhập nick [" + finalUser + "]...");
+                    boolean invokedLogin = false;
                     for (Method m : loginCls.getDeclaredMethods()) {
                         if (m.getName().equals(schema.loginMethodName) && m.getParameterCount() == 2) {
                             Class<?>[] pts = m.getParameterTypes();
                             if (pts[0].equals(String.class) && pts[1].equals(String.class)) {
                                 m.setAccessible(true);
                                 m.invoke(loginInstance, finalUser, finalPass);
+                                invokedLogin = true;
                                 return true;
                             }
                         }
+                    }
+                    if (!invokedLogin) {
+                        System.err.println("⚠️ [LOGIN_DEBUG]: No 2-String method '" + schema.loginMethodName + "' found on " + schema.loginClassName);
                     }
                 }
             }
@@ -757,9 +841,15 @@ public class AvatarModAdapter {
             Throwable cause = (t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null)
                     ? t.getCause()
                     : t;
-            String msg = cause.getMessage();
-            if (msg == null || msg.trim().isEmpty()) {
-                msg = cause.getClass().getSimpleName();
+            String clsName = cause.getClass().getSimpleName();
+            String rawMsg = cause.getMessage();
+            String msg;
+            if (rawMsg == null || rawMsg.trim().isEmpty()) {
+                msg = clsName;
+            } else if ("ClassNotFoundException".equals(clsName) || "NoClassDefFoundError".equals(clsName) || "IllegalAccessError".equals(clsName)) {
+                msg = clsName + ": " + rawMsg;
+            } else {
+                msg = rawMsg;
             }
             System.err.println("[LOGIN ERR]: " + msg);
             if (System.getProperty("avatar.debug") != null) {
@@ -798,6 +888,123 @@ public class AvatarModAdapter {
         } catch (Throwable ignored) {
         }
         return null;
+    }
+
+    public static String getNetworkDebugInfo() {
+        StringBuilder sb = new StringBuilder();
+        try {
+            ClassLoader cl = getClassLoader();
+            ModSchema schema = getCurrentSchema();
+            if (cl == null || schema == null || schema.networkClassName == null) {
+                return "cl_or_schema_null";
+            }
+            Class<?> netCls = cl.loadClass(schema.networkClassName);
+            sb.append("cls=").append(schema.networkClassName);
+            Object netInst = null;
+            for (Method m : netCls.getDeclaredMethods()) {
+                if (m.getName().equals(schema.networkSingletonMethod) && m.getParameterCount() == 0
+                        && java.lang.reflect.Modifier.isStatic(m.getModifiers()) && m.getReturnType().equals(netCls)) {
+                    netInst = m.invoke(null);
+                    break;
+                }
+            }
+            try {
+                Field forF = netCls.getField("for");
+                sb.append(" for=").append(forF.getBoolean(null));
+            } catch (Throwable ignored) {}
+
+            if (netInst != null) {
+                for (Field f : netCls.getDeclaredFields()) {
+                    f.setAccessible(true);
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                    Class<?> ft = f.getType();
+                    if (ft.equals(boolean.class)) {
+                        sb.append(" ").append(f.getName()).append("=").append(f.getBoolean(netInst));
+                    } else if (Thread.class.isAssignableFrom(ft)) {
+                        Thread t = (Thread) f.get(netInst);
+                        sb.append(" thr(").append(f.getName()).append(")=")
+                          .append(t == null ? "null" : (t.isAlive() + "/" + t.getState()));
+                    } else if (ft.getName().contains("SocketConnection")) {
+                        Object sc = f.get(netInst);
+                        if (sc == null) {
+                            sb.append(" sock=null");
+                        } else {
+                            sb.append(" sock=").append(sc.getClass().getSimpleName());
+                            try {
+                                Field sf = sc.getClass().getDeclaredField("socket");
+                                sf.setAccessible(true);
+                                java.net.Socket js = (java.net.Socket) sf.get(sc);
+                                if (js == null) {
+                                    sb.append("(raw=null)");
+                                } else {
+                                    sb.append("(conn=").append(js.isConnected())
+                                      .append(",closed=").append(js.isClosed())
+                                      .append(",inShut=").append(js.isInputShutdown())
+                                      .append(",outShut=").append(js.isOutputShutdown())
+                                      .append(",remote=").append(js.getRemoteSocketAddress())
+                                      .append(")");
+                                }
+                            } catch (Throwable t) {
+                                sb.append("(err=").append(t.getClass().getSimpleName()).append(")");
+                            }
+                        }
+                    } else if (!ft.isPrimitive() && !ft.equals(String.class) && !ft.equals(netCls)) {
+                        try {
+                            Object sub = f.get(netInst);
+                            if (sub != null) {
+                                for (Field sf : sub.getClass().getDeclaredFields()) {
+                                    if (java.util.Vector.class.isAssignableFrom(sf.getType())) {
+                                        sf.setAccessible(true);
+                                        java.util.Vector<?> vec = (java.util.Vector<?>) sf.get(sub);
+                                        sb.append(" q=").append(vec == null ? "null" : vec.size());
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            }
+            try {
+                Class<?> gsCls = cl.loadClass("gs");
+                Object gsInst = gsCls.getMethod("do").invoke(null);
+                if (gsInst != null) {
+                    sb.append(" ka=").append(gsCls.getField("case").getBoolean(gsInst));
+                }
+            } catch (Throwable ignored) {}
+            try {
+                Class<?> geCls = cl.loadClass("ge");
+                sb.append(" ge=").append(geCls.getField("if").getBoolean(null))
+                  .append("/").append(geCls.getField("do").getBoolean(null))
+                  .append("/").append(geCls.getField("for").getBoolean(null));
+            } catch (Throwable ignored) {}
+            try {
+                Class<?> lCls = cl.loadClass("l");
+                sb.append(" l_do=").append(lCls.getField("do").getBoolean(null));
+            } catch (Throwable ignored) {}
+            try {
+                Class<?> bSCls = cl.loadClass("bS");
+                sb.append(" bS_null=").append(bSCls.getMethod("do").invoke(null));
+            } catch (Throwable ignored) {}
+            try {
+                Class<?> aQCls = cl.loadClass("aQ");
+                String aQDo = (String) aQCls.getField("do").get(null);
+                sb.append(" aQ_do=").append(aQDo == null ? -1 : aQDo.length());
+            } catch (Throwable ignored) {}
+            try {
+                Class<?> bxCls = cl.loadClass("bX");
+                Object task = bxCls.getField("do").get(null);
+                sb.append(" task=").append(task == null ? "null" : task.getClass().getName());
+            } catch (Throwable ignored) {}
+            try {
+                Class<?> fjCls = cl.loadClass("fj");
+                sb.append(" map=").append(fjCls.getField("new").getInt(null));
+            } catch (Throwable ignored) {}
+            sb.append(" inWorld=").append(isPlayerInWorld(cl, schema));
+            sb.append(" onLogin=").append(isOnLoginScreen(cl, schema));
+        } catch (Throwable t) {
+            sb.append(" err=").append(t.getClass().getSimpleName()).append(":").append(t.getMessage());
+        }
+        return sb.toString();
     }
 
     public static boolean isOnLoginScreen(ClassLoader cl, ModSchema schema) {
@@ -878,8 +1085,9 @@ public class AvatarModAdapter {
 
     public static boolean isNetworkConnected() {
         ClassLoader cl = getClassLoader();
-        if (cl == null)
+        if (cl == null) {
             return false;
+        }
 
         ModSchema schema = getCurrentSchema();
         Boolean socketConnected = getSocketConnectionStatus(cl, schema);
@@ -949,8 +1157,9 @@ public class AvatarModAdapter {
 
     public static boolean fastSwitchMap(int mapId, boolean logIfAlreadyInMap) {
         ClassLoader cl = getClassLoader();
-        if (cl == null)
+        if (cl == null) {
             return false;
+        }
 
         try {
             // 1. Kiểm tra xem đã ở đúng map đó chưa qua fj.new
@@ -998,8 +1207,9 @@ public class AvatarModAdapter {
      */
     public static boolean enableBuiltinKeepAlive() {
         ClassLoader cl = getClassLoader();
-        if (cl == null)
+        if (cl == null) {
             return false;
+        }
 
         try {
             Class<?> gsCls = cl.loadClass("gs");
@@ -1987,8 +2197,10 @@ public class AvatarModAdapter {
                 // farm).
                 if (isCurrentlyInFarmFromAuto) {
                     wasInFarmDiamond = true;
+                    farmPlotDataStale = false;
                 } else if (wasInFarmDiamond) {
                     wasInFarmDiamond = false;
+                    farmPlotDataStale = false;
                     try {
                         if (diamInst != null && autoFarmEnabled) {
                             if (harvestOnTimeEnabled) {
@@ -2069,16 +2281,21 @@ public class AvatarModAdapter {
                     if (isCurrentlyInFarmFromAuto) {
                         stats.farmingCountdown = "Đang trong farm...";
                     } else if (targetMs > now && autoFarmEnabled) {
-                        int diffSec = (int) ((targetMs - now) / 1000L);
+                        long remMs = Math.max(0L, targetMs - now);
+                        int diffSec = (int) (remMs / 1000L);
                         stats.farmingCountdown = formatCountdownWithMod(cl, diffSec);
+                        stats.farmingRemainingMs = remMs;
                         lastKnownDiamondTargetMs = targetMs;
                     } else if (autoFarmEnabled) {
                         stats.farmingCountdown = "Xin chờ...";
+                        stats.farmingRemainingMs = -1L;
                     } else {
                         stats.farmingCountdown = "Không hẹn giờ";
+                        stats.farmingRemainingMs = -1L;
                     }
                 } else {
                     stats.farmingCountdown = "--:--";
+                    stats.farmingRemainingMs = -1L;
                 }
             } catch (Throwable ignored) {
             }
@@ -2229,8 +2446,10 @@ public class AvatarModAdapter {
             // Xử lý khi bot về chăm farm từ Auto Câu Cá:
             if (isCurrentlyInFarmFromFish) {
                 wasInFarmFish = true;
+                farmPlotDataStale = false;
             } else if (wasInFarmFish) {
                 wasInFarmFish = false;
+                farmPlotDataStale = false;
                 try {
                     if (fishInst != null && backToFarmEnabled) {
                         if (fishHarvestOnTime) {
@@ -2297,16 +2516,21 @@ public class AvatarModAdapter {
                 if (isCurrentlyInFarmFromFish) {
                     stats.farmingCountdown = "Đang trong farm...";
                 } else if (targetMs > now && backToFarmEnabled) {
-                    int diffSec = (int) ((targetMs - now) / 1000L);
+                    long remMs = Math.max(0L, targetMs - now);
+                    int diffSec = (int) (remMs / 1000L);
                     stats.farmingCountdown = formatCountdownWithMod(cl, diffSec);
+                    stats.farmingRemainingMs = remMs;
                     lastKnownFishTargetMs = targetMs;
                 } else if (backToFarmEnabled) {
                     stats.farmingCountdown = "Xin chờ...";
+                    stats.farmingRemainingMs = -1L;
                 } else {
                     stats.farmingCountdown = "Không hẹn giờ";
+                    stats.farmingRemainingMs = -1L;
                 }
             } else if (stats.farmingCountdown == null || stats.farmingCountdown.isEmpty()) {
                 stats.farmingCountdown = "--:--";
+                stats.farmingRemainingMs = -1L;
             }
         } catch (Throwable ignored) {
         }
@@ -2333,6 +2557,7 @@ public class AvatarModAdapter {
 
             long diffMs = targetMs - elapsedMs;
             if (diffMs > 0) {
+                stats.sellOreRemainingMs = diffMs;
                 int diffSec = (int) (diffMs / 1000L);
                 int s = diffSec % 60;
                 int m = (diffSec / 60) % 60;
@@ -2343,7 +2568,10 @@ public class AvatarModAdapter {
                     stats.sellOreTime = String.format("%02d:%02d", m, s);
                 }
             } else if (targetMs > 0) {
+                stats.sellOreRemainingMs = 0L;
                 stats.sellOreTime = "00:00";
+            } else {
+                stats.sellOreRemainingMs = -1L;
             }
         } catch (Throwable ignored) {
         }
@@ -3405,6 +3633,7 @@ public class AvatarModAdapter {
                     "[AUTO_STATUS]: {\"isRunning\":false,\"status\":\"warning\",\"message\":\"Đang khởi tạo giả lập game...\"}");
             return false;
         }
+        cancelModAutoReconnect();
 
         AutoTaskInfo curTaskBefore = getActiveAutoTask();
         boolean isSubTask = false;
@@ -3558,10 +3787,28 @@ public class AvatarModAdapter {
                     setField(taskObj, schema.diamondTargetMsField, intervalMs, long.class);
                     if (autoFarmOn) {
                         if (harvestOnTimeOn) {
-                            boolean updated = updateSmartCropTimer(cl, schema, true, true);
-                            if (!updated) {
-                                setField(taskObj, schema.diamondAbsTargetMsField,
-                                        System.currentTimeMillis() + intervalMs, long.class);
+                            if (farmPlotDataStale) {
+                                if (lastKnownDiamondTargetMs > 0L) {
+                                    long nowMs = System.currentTimeMillis();
+                                    long restoredTargetMs = Math.max(nowMs + 5000L, lastKnownDiamondTargetMs);
+                                    setField(taskObj, schema.diamondAbsTargetMsField, restoredTargetMs, long.class);
+                                    if (lastKnownDiamondTargetMs <= nowMs) {
+                                        System.out.println("🌾 [FARM THÔNG MINH]: Đã quá giờ thu hoạch khi mất kết nối, hẹn về farm sau 5s!");
+                                    } else {
+                                        long remSec = (lastKnownDiamondTargetMs - nowMs) / 1000L;
+                                        long mins = (remSec + 59L) / 60L;
+                                        System.out.println("🌾 [FARM THÔNG MINH]: Giữ nguyên lịch thu hoạch còn " + mins + " phút (" + remSec + "s) sau khi kết nối lại!");
+                                    }
+                                } else {
+                                    setField(taskObj, schema.diamondAbsTargetMsField,
+                                            System.currentTimeMillis() + intervalMs, long.class);
+                                }
+                            } else {
+                                boolean updated = updateSmartCropTimer(cl, schema, true, true);
+                                if (!updated) {
+                                    setField(taskObj, schema.diamondAbsTargetMsField,
+                                            System.currentTimeMillis() + intervalMs, long.class);
+                                }
                             }
                         } else {
                             setField(taskObj, schema.diamondAbsTargetMsField, System.currentTimeMillis() + intervalMs,
@@ -3660,10 +3907,28 @@ public class AvatarModAdapter {
 
                         if (backToFarmOn) {
                             if (harvestOnTimeOn) {
-                                boolean updated = updateSmartCropTimer(cl, schema, false, true);
-                                if (!updated) {
-                                    setField(taskObj, schema.fishTargetMsField, System.currentTimeMillis() + intervalMs,
-                                            long.class);
+                                if (farmPlotDataStale) {
+                                    if (lastKnownFishTargetMs > 0L) {
+                                        long nowMs = System.currentTimeMillis();
+                                        long restoredTargetMs = Math.max(nowMs + 5000L, lastKnownFishTargetMs);
+                                        setField(taskObj, schema.fishTargetMsField, restoredTargetMs, long.class);
+                                        if (lastKnownFishTargetMs <= nowMs) {
+                                            System.out.println("🌾 [FARM THÔNG MINH]: Đã quá giờ thu hoạch khi mất kết nối, hẹn về farm sau 5s!");
+                                        } else {
+                                            long remSec = (lastKnownFishTargetMs - nowMs) / 1000L;
+                                            long mins = (remSec + 59L) / 60L;
+                                            System.out.println("🌾 [FARM THÔNG MINH]: Giữ nguyên lịch thu hoạch còn " + mins + " phút (" + remSec + "s) sau khi kết nối lại!");
+                                        }
+                                    } else {
+                                        setField(taskObj, schema.fishTargetMsField, System.currentTimeMillis() + intervalMs,
+                                                long.class);
+                                    }
+                                } else {
+                                    boolean updated = updateSmartCropTimer(cl, schema, false, true);
+                                    if (!updated) {
+                                        setField(taskObj, schema.fishTargetMsField, System.currentTimeMillis() + intervalMs,
+                                                long.class);
+                                    }
                                 }
                             } else {
                                 setField(taskObj, schema.fishTargetMsField, System.currentTimeMillis() + intervalMs,

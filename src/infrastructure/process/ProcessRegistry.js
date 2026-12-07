@@ -337,6 +337,7 @@ class ProcessRegistry {
     this._localIdentities.set(accountId, { pid: info.pid, startTime });
     const record = {
       accountId,
+      userId: info.userId || null,
       username: info.username || '',
       serverId: info.serverId !== undefined ? info.serverId : 0,
       serverName: info.serverName || '',
@@ -348,6 +349,7 @@ class ProcessRegistry {
       stats: this._stripHeavyStats(info.stats || {}),
       accountState: info.accountState || { state: 'idle', message: 'Đang khởi chạy...' },
       autoState: info.autoState || { isRunning: false, autoType: null, status: 'idle', message: '' },
+      eventState: info.eventState || null,
       lastUpdate: Date.now()
     };
     try {

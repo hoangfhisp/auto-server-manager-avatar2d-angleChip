@@ -25,6 +25,8 @@ class MultiBotManager extends EventEmitter {
 
     this.runningBots = new Map(); // Local worker Map: accountId -> SingleBotProcess
     this.runningAutoMap = new Map(); // accountId -> active autoType (persisted across server restarts)
+    this.isShuttingDown = false;
+    this._inFlightStarts = new Set();
     this.processRegistry = new ProcessRegistry();
     this.ipcBus = sseEventBus && sseEventBus.getIpcBus ? sseEventBus.getIpcBus() : new CrossProcessBus();
 
@@ -104,7 +106,16 @@ class MultiBotManager extends EventEmitter {
   }
 
   async startAccount(accountId, options = {}) {
-    return this.startBotUseCase.execute(accountId, options);
+    if (this.isShuttingDown) {
+      return { success: false, message: 'Hệ thống đang khởi động lại, không thể khởi chạy bot mới lúc này.' };
+    }
+    const startPromise = Promise.resolve().then(() => this.startBotUseCase.execute(accountId, options));
+    this._inFlightStarts.add(startPromise);
+    try {
+      return await startPromise;
+    } finally {
+      this._inFlightStarts.delete(startPromise);
+    }
   }
 
   async stopAccount(accountId) {
@@ -248,6 +259,19 @@ class MultiBotManager extends EventEmitter {
       console.log(`🤖 Tự động khôi phục treo ${idList.length} tài khoản Avatar từ MySQL...`);
       for (const accId of idList) {
         try {
+          const regBot = this.processRegistry.getBot(accId);
+          if (
+            regBot &&
+            regBot.pid &&
+            regBot.workerPid &&
+            regBot.workerPid !== process.pid &&
+            !ProcessRegistry.isPidAlive(regBot.workerPid)
+          ) {
+            console.warn(`⚠️ [MultiBotManager] Phát hiện tiến trình bot mồ côi [${regBot.username || accId}] (PID ${regBot.pid}, worker cũ ${regBot.workerPid} đã tắt). Đang thu hồi để khởi chạy lại...`);
+            ProcessRegistry.killPid(regBot.pid, true);
+            this.processRegistry.unregister(accId, { pid: regBot.pid, startTime: regBot.startTime });
+            await new Promise(resolve => setTimeout(resolve, 300));
+          }
           if (!this.isAccountRunning(accId)) {
             const restoreAutoType = savedAutoStates[accId] || null;
             await this.startAccount(accId, { restoreAutoType });
@@ -460,11 +484,13 @@ class MultiBotManager extends EventEmitter {
       const uptimeSec = rec.startTime ? Math.floor((Date.now() - rec.startTime) / 1000) : 0;
       statuses[accId] = {
         running: true,
+        userId: rec.userId || null,
         pid: rec.pid,
         workerPid: rec.workerPid,
         uptimeSeconds: uptimeSec,
         accountState: rec.accountState || { state: 'online', message: 'Đang Treo Online', isError: false },
         autoState: rec.autoState || { isRunning: false, autoType: null, status: 'idle', message: '' },
+        eventState: rec.eventState || null,
         stats: rec.stats || {
           coins: 0,
           gold: 0,
@@ -490,6 +516,85 @@ class MultiBotManager extends EventEmitter {
       runningAccountIds,
       instances: statuses
     };
+  }
+
+  async detachAndStopLocalProcessesForRestart(timeoutMs = 2000) {
+    this.isShuttingDown = true;
+
+    if (this._inFlightStarts.size > 0) {
+      const drainBudgetMs = Math.min(timeoutMs, 1000);
+      await Promise.race([
+        Promise.allSettled(Array.from(this._inFlightStarts)),
+        new Promise((resolve) => setTimeout(resolve, drainBudgetMs))
+      ]);
+    }
+
+    const waitForPidExit = (pid, child, maxWaitMs) => {
+      if (!pid || !ProcessRegistry.isPidAlive(pid)) {
+        return Promise.resolve(true);
+      }
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (exited) => {
+          if (settled) return;
+          settled = true;
+          clearInterval(pollTimer);
+          clearTimeout(deadlineTimer);
+          if (child && typeof child.removeListener === 'function') {
+            child.removeListener('exit', onExit);
+            child.removeListener('close', onExit);
+          }
+          resolve(exited);
+        };
+        const onExit = () => finish(true);
+        if (child && typeof child.once === 'function') {
+          child.once('exit', onExit);
+          child.once('close', onExit);
+        }
+        const pollTimer = setInterval(() => {
+          if (!ProcessRegistry.isPidAlive(pid)) {
+            finish(true);
+          }
+        }, 100);
+        const deadlineTimer = setTimeout(() => {
+          finish(!ProcessRegistry.isPidAlive(pid));
+        }, maxWaitMs);
+      });
+    };
+
+    while (this.runningBots.size > 0) {
+      const entries = Array.from(this.runningBots.entries()).map(([accId, botProcess]) => ({
+        accId,
+        botProcess,
+        pid: botProcess?.child?.pid || null,
+        startTime: botProcess?.startTime || null,
+        child: botProcess?.child || null
+      }));
+
+      for (const entry of entries) {
+        if (this.runningBots.get(entry.accId) === entry.botProcess) {
+          this.runningBots.delete(entry.accId);
+        }
+        try {
+          entry.botProcess.stop(true);
+        } catch (e) {}
+      }
+
+      await Promise.all(entries.map((entry) => waitForPidExit(entry.pid, entry.child, timeoutMs)));
+
+      for (const entry of entries) {
+        if (entry.pid && ProcessRegistry.isPidAlive(entry.pid)) {
+          ProcessRegistry.killPid(entry.pid, true);
+          await waitForPidExit(entry.pid, entry.child, 200);
+        }
+        if (!entry.pid || !ProcessRegistry.isPidAlive(entry.pid)) {
+          this.processRegistry.unregister(entry.accId, {
+            pid: entry.pid,
+            startTime: entry.startTime
+          });
+        }
+      }
+    }
   }
 }
 

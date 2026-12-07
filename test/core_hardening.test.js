@@ -81,6 +81,64 @@ describe('Core Hardening & Reliability Tests', () => {
       assert.strictEqual(bot.child, newChild);
       assert.strictEqual(stoppedEmitted, false);
     });
+
+    it('uses inflationThreshold=2147483647 instead of noInflation=true for OpenJDK 9-17 MIDletClassLoader compatibility', () => {
+      const bot = new SingleBotProcess(
+        { id: 'test-acc-jvm', username: 'player_jvm' },
+        { id: 'f1', gameJar: 'Avatar_ChipMix_Full_build13.jar' },
+        { maxMemoryMb: 64 }
+      );
+      const args = bot.buildArgs('java');
+      assert.ok(args.includes('-Dsun.reflect.inflationThreshold=2147483647'));
+      assert.ok(!args.includes('-Dsun.reflect.noInflation=true'));
+    });
+
+    it('preserves pending/disconnected autoState across PLAYER_STATS and resets restartAttempts on online', () => {
+      const BotIpcProtocol = require('../src/infrastructure/process/BotIpcProtocol');
+
+      const pendingParsed = BotIpcProtocol.parseLine('[PLAYER_STATS]: {"coins":100,"isAutoRunning":false}', 'stdout', {
+        username: 'player_auto',
+        accountState: { state: 'disconnected' },
+        autoState: { isRunning: true, autoType: 'fish', status: 'pending' },
+        playerStats: {}
+      });
+      assert.strictEqual(pendingParsed.autoStatusUpdate, null);
+
+      const onlineParsed = BotIpcProtocol.parseLine('[PLAYER_STATS]: {"coins":100,"isAutoRunning":false}', 'stdout', {
+        username: 'player_auto',
+        accountState: { state: 'online' },
+        autoState: { isRunning: true, autoType: 'fish', status: 'running' },
+        playerStats: {}
+      });
+      assert.deepStrictEqual(onlineParsed.autoStatusUpdate, {
+        isRunning: false,
+        autoType: null,
+        subTask: null,
+        status: 'idle',
+        message: ''
+      });
+
+      const bot = new SingleBotProcess({ id: 'test-acc-rst', username: 'player_rst' });
+      bot.restartAttempts = 4;
+      bot.processLogOutput('[ACCOUNT_STATUS]: {"state":"online","message":"Đang Treo Online"}', 'stdout');
+      assert.strictEqual(bot.restartAttempts, 0);
+
+      const emittedStats = [];
+      bot.on('stats', (evt) => emittedStats.push(evt.stats));
+      bot.processLogOutput('[PLAYER_STATS]: {"coins":100,"avatarUrl":"data:image/gif;base64,ABC"}', 'stdout');
+      bot.processLogOutput('[PLAYER_STATS]: {"coins":105,"avatarUrl":"data:image/gif;base64,ABC"}', 'stdout');
+      assert.strictEqual(emittedStats.length, 2);
+      assert.strictEqual(emittedStats[0].avatarUrl, 'data:image/gif;base64,ABC');
+      assert.strictEqual(emittedStats[1].avatarUrl, undefined);
+
+      const redundantAuto = BotIpcProtocol.parseLine('[PLAYER_STATS]: {"coins":105,"isAutoRunning":true,"autoType":"diamond"}', 'stdout', {
+        username: 'player_rst',
+        accountState: { state: 'online' },
+        autoState: { isRunning: true, autoType: 'diamond', subTask: null, status: 'running', message: 'Đang chạy Auto Kim Cương...' },
+        playerStats: { coins: 105 }
+      });
+      assert.strictEqual(redundantAuto.autoStatusUpdate, null);
+    });
   });
 
   describe('ResourceAllocationEngine Hardening', () => {
@@ -226,6 +284,303 @@ describe('Core Hardening & Reliability Tests', () => {
           return true;
         }
       );
+    });
+  });
+
+  describe('Multi-Tab Sync, Reload Guard & FileController Hardening', () => {
+    it('FileController.switchFile skips broadcastChange when switching to already-active fileId', async () => {
+      const FileController = require('../src/interfaces/http/controllers/FileController');
+      const broadcasts = [];
+      let activeId = 'file_1';
+      const ctrl = new FileController(
+        { switchFile: async (id) => { activeId = id; return { id, name: 'Main' }; } },
+        { getActiveFileId: async () => activeId },
+        { broadcast: (ev, data) => broadcasts.push({ ev, data }) }
+      );
+      const sendJson = (_res, code, body) => ({ code, body });
+
+      await ctrl.switchFile({ params: { id: 'file_1' }, url: '/api/files/file_1/switch' }, {}, sendJson, async () => ({}));
+      assert.strictEqual(broadcasts.length, 0);
+
+      await ctrl.switchFile({ params: { id: 'file_2' }, url: '/api/files/file_2/switch' }, {}, sendJson, async () => ({}));
+      assert.strictEqual(broadcasts.length, 1);
+      assert.strictEqual(broadcasts[0].ev, 'bot-status-changed');
+    });
+
+    it('AccountResponseDto exposes eventState alongside accountState and autoState', () => {
+      const AccountResponseDto = require('../src/application/dtos/account/AccountResponseDto');
+      const dto = new AccountResponseDto(
+        { id: 'a1', username: 'u1', serverId: 0, fileId: 'file_1' },
+        {
+          running: true,
+          eventState: { date: '2026-12-06', farm: { total: 5, max: 120 }, fish: { total: 0, max: 100 } }
+        }
+      );
+      assert.deepStrictEqual(dto.eventState, { date: '2026-12-06', farm: { total: 5, max: 120 }, fish: { total: 0, max: 100 } });
+    });
+
+    it('Frontend multi-tab BroadcastChannel, refresh lock, SSE ping watchdog, and countdown interpolation contracts exist', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const appCtx = fs.readFileSync(path.join(__dirname, '../public/src/context/AppContext.jsx'), 'utf8');
+      const httpClient = fs.readFileSync(path.join(__dirname, '../public/src/services/httpClient.js'), 'utf8');
+      const accountStats = fs.readFileSync(path.join(__dirname, '../public/src/components/account/AccountStats.jsx'), 'utf8');
+
+      assert.ok(appCtx.includes('BroadcastChannel'), 'AppContext must use BroadcastChannel');
+      assert.ok(appCtx.includes('avatar_realtime_v1'), 'AppContext must scope channel avatar_realtime_v1');
+      assert.ok(appCtx.includes("es.addEventListener('ping'") || appCtx.includes("'ping'"), 'AppContext must listen for SSE ping');
+      assert.ok(appCtx.includes('/api/ws?ticket='), 'AppContext must support WebSocket /api/ws transport');
+      assert.ok(appCtx.includes('useState(null)'), 'AppContext must initialize activeFileId to null');
+      assert.ok(httpClient.includes('avatar_auth_refresh_lock'), 'httpClient must use Web Locks for token refresh');
+      assert.ok(accountStats.includes('resolveSmoothCountdown'), 'AccountStats must interpolate countdowns');
+      assert.ok(accountStats.includes('DEADBAND_MS'), 'AccountStats must prevent backward countdown jitter');
+      assert.ok(appCtx.includes('statsUpdatedAt'), 'AppContext must check statsUpdatedAt monotonicity');
+    });
+
+    it('SingleBotProcess stamps statsUpdatedAt on stats emissions', () => {
+      const SingleBotProcess = require('../src/infrastructure/process/SingleBotProcess');
+      const proc = new SingleBotProcess({ id: 'a-ts', username: 'u-ts', serverId: 0 }, { id: 'f1' }, {});
+      let emitted = null;
+      proc.on('stats', (d) => { emitted = d; });
+      proc.processLogOutput('[PLAYER_STATS]: {"coins":1000,"farmingCountdown":"12:00"}', 'stdout');
+      assert.ok(emitted && typeof emitted.stats.statsUpdatedAt === 'number', 'statsUpdatedAt must be stamped');
+    });
+
+    it('ProcessRegistry preserves userId/eventState and MultiBotManager recovers orphaned bots from dead workers', async () => {
+      const os = require('os');
+      const fs = require('fs');
+      const path = require('path');
+      const ProcessRegistry = require('../src/infrastructure/process/ProcessRegistry');
+      const MultiBotManager = require('../src/application/services/MultiBotManager');
+
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'avatar-reg-test-'));
+      try {
+        const reg = new ProcessRegistry(tmpDir);
+        reg.register('acc-orphan', {
+          userId: 'user-99',
+          username: 'orphan_nick',
+          pid: 999999,
+          startTime: 12345,
+          eventState: { date: '2026-12-06', farm: { total: 7, max: 120 } }
+        });
+        const raw = JSON.parse(fs.readFileSync(path.join(tmpDir, 'pids.json'), 'utf8'));
+        assert.strictEqual(raw['acc-orphan'].userId, 'user-99');
+        assert.deepStrictEqual(raw['acc-orphan'].eventState, { date: '2026-12-06', farm: { total: 7, max: 120 } });
+
+        const mgr = new MultiBotManager(null, null, null, {
+          get: async (k) => {
+            if (k === 'autoStart') return true;
+            if (k === 'runningAccountIds') return ['acc-orphan'];
+            if (k === 'runningAutoStates') return { 'acc-orphan': 'diamond' };
+            return null;
+          }
+        }, { getIpcBus: () => ({ on: () => {} }) });
+
+        let killedPid = null;
+        let unregistered = false;
+        let startedWith = null;
+        const origKill = ProcessRegistry.killPid;
+        const origAlive = ProcessRegistry.isPidAlive;
+        ProcessRegistry.killPid = (pid) => { killedPid = pid; };
+        ProcessRegistry.isPidAlive = (pid) => pid === 999999; // workerPid 888888 is dead
+
+        mgr.processRegistry = {
+          getBot: () => ({ accountId: 'acc-orphan', username: 'orphan_nick', pid: 999999, workerPid: 888888, startTime: 12345 }),
+          unregister: () => { unregistered = true; },
+          getActiveBots: () => ({})
+        };
+        mgr.isAccountRunning = () => false;
+        mgr.startAccount = async (id, opts) => { startedWith = { id, opts }; return { success: true }; };
+
+        try {
+          await mgr.resumePreviousRunningBots();
+          assert.strictEqual(killedPid, 999999);
+          assert.strictEqual(unregistered, true);
+          assert.deepStrictEqual(startedWith, { id: 'acc-orphan', opts: { restoreAutoType: 'diamond' } });
+        } finally {
+          ProcessRegistry.killPid = origKill;
+          ProcessRegistry.isPidAlive = origAlive;
+        }
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe('FARM-SMART-001: Smart crop timer stale bF.int guard on reconnect', () => {
+    it('AvatarModAdapter.java marks farmPlotDataStale on reconnect and restores lastKnown targetMs', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const rootDir = path.resolve(__dirname, '..');
+      const adapterSrc = fs.readFileSync(
+        path.join(rootDir, 'java-engine/src/AvatarModAdapter.java'),
+        'utf8'
+      );
+      assert.match(adapterSrc, /private static volatile boolean farmPlotDataStale = false;/);
+      assert.match(adapterSrc, /farmPlotDataStale = true;/);
+      assert.match(adapterSrc, /farmPlotDataStale = false;/);
+      assert.match(adapterSrc, /if \(farmPlotDataStale\)/);
+      assert.match(adapterSrc, /lastKnownDiamondTargetMs > 0L/);
+      assert.match(adapterSrc, /lastKnownFishTargetMs > 0L/);
+    });
+  });
+
+  describe('UI-METRIC-001: Stale live auto metric cell gating on Stop->Start and Reconnect', () => {
+    it('AppContext.jsx clears liveRuntimeRef when stopped or runKey changes, and AccountStats gates on online state', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const rootDir = path.resolve(__dirname, '..');
+      const appCtxSrc = fs.readFileSync(
+        path.join(rootDir, 'public/src/context/AppContext.jsx'),
+        'utf8'
+      );
+      const cardSrc = fs.readFileSync(
+        path.join(rootDir, 'public/src/components/AccountCard.jsx'),
+        'utf8'
+      );
+      const statsSrc = fs.readFileSync(
+        path.join(rootDir, 'public/src/components/account/AccountStats.jsx'),
+        'utf8'
+      );
+
+      assert.match(appCtxSrc, /if \(!acc\.isRunning\)\s*\{\s*delete liveRuntimeRef\.current\[acc\.id\];/);
+      assert.match(appCtxSrc, /live\.runKey !== accRunKey/);
+      assert.match(cardSrc, /accountState=\{accountState\}/);
+      assert.match(statsSrc, /isAccountOnline = Boolean\(isRunning && \(!accountState \|\| accountState\.state === 'online'\)\)/);
+      assert.match(statsSrc, /autoState\.status !== 'pending'/);
+    });
+  });
+
+  describe('UI-POLISH-001: Auto-restore log, modal scroll lock, compact mobile pagination & header copyright', () => {
+    it('verifies reconnect auto-restore logging, modal scroll lock, compact pagination, and header copyright', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const rootDir = path.resolve(__dirname, '..');
+
+      const launcherSrc = fs.readFileSync(path.join(rootDir, 'java-engine/src/AvatarHeadlessLauncher.java'), 'utf8');
+      const modalBaseSrc = fs.readFileSync(path.join(rootDir, 'public/src/components/modals/ModalBase.jsx'), 'utf8');
+      const dialogModalSrc = fs.readFileSync(path.join(rootDir, 'public/src/components/modals/DialogModal.jsx'), 'utf8');
+      const modalsCss = fs.readFileSync(path.join(rootDir, 'public/src/styles/modals.css'), 'utf8');
+      const paginationSrc = fs.readFileSync(path.join(rootDir, 'public/src/components/admin/AdminPagination.jsx'), 'utf8');
+      const adminCss = fs.readFileSync(path.join(rootDir, 'public/src/styles/admin-dashboard.css'), 'utf8');
+      const navbarSrc = fs.readFileSync(path.join(rootDir, 'public/src/components/Navbar.jsx'), 'utf8');
+      const userNavbarSrc = fs.readFileSync(path.join(rootDir, 'public/src/components/user/UserNavbar.jsx'), 'utf8');
+
+      assert.match(launcherSrc, /\[KHÔI PHỤC AUTO\]/);
+      assert.doesNotMatch(launcherSrc, /Đã chạy lại .* thành công!/);
+      assert.match(modalBaseSrc, /__modalScrollLock/);
+      assert.match(dialogModalSrc, /__modalScrollLock/);
+      assert.match(modalsCss, /modal-scroll-locked/);
+      assert.match(paginationSrc, /isCompactMobile/);
+      assert.match(adminCss, /min-height:\s*34px;/);
+      assert.match(navbarSrc, /© 2026 AVATAR2D AUTO • All rights reserved\./);
+      assert.match(userNavbarSrc, /© 2026 AVATAR2D AUTO • All rights reserved\./);
+
+      const adapterSrc = fs.readFileSync(path.join(rootDir, 'java-engine/src/AvatarModAdapter.java'), 'utf8');
+      const statsSrc = fs.readFileSync(path.join(rootDir, 'public/src/components/account/AccountStats.jsx'), 'utf8');
+      const clockSrc = fs.readFileSync(path.join(rootDir, 'public/src/hooks/useSharedClock.js'), 'utf8');
+      const deployDoc = fs.readFileSync(path.join(rootDir, 'docs/DEPLOYMENT_GUIDE.md'), 'utf8');
+
+      assert.match(adapterSrc, /farmingRemainingMs/);
+      assert.match(adapterSrc, /sellOreRemainingMs/);
+      assert.match(statsSrc, /resolveSmoothCountdown/);
+      assert.match(statsSrc, /DEADBAND_MS\s*=\s*2500/);
+      assert.match(clockSrc, /1000 - \(Date\.now\(\) % 1000\) \+ 15/);
+      assert.match(deployDoc, /Option B — Custom Domain \(Cloudflare Named Tunnel/);
+    });
+  });
+
+  describe('PR28-FIXES: Shutdown child wait/kill & AppContext avatarUrl deduplication', () => {
+    it('MultiBotManager.detachAndStopLocalProcessesForRestart waits/force-kills stubborn PIDs before unregistering', async () => {
+      const MultiBotManager = require('../src/application/services/MultiBotManager');
+      const ProcessRegistry = require('../src/infrastructure/process/ProcessRegistry');
+      const mgr = new MultiBotManager(null, null, null, null, { getIpcBus: () => ({ on: () => {} }) });
+
+      const unregistered = [];
+      const killed = [];
+      mgr.processRegistry = {
+        unregister: (id) => unregistered.push(id),
+        getActiveBots: () => ({})
+      };
+
+      let stubbornAlive = true;
+      const origIsAlive = ProcessRegistry.isPidAlive;
+      const origKill = ProcessRegistry.killPid;
+      ProcessRegistry.isPidAlive = (pid) => (pid === 111111 ? false : stubbornAlive);
+      ProcessRegistry.killPid = (pid, force) => {
+        killed.push({ pid, force });
+        if (pid === 222222 && force) stubbornAlive = false;
+      };
+
+      mgr.runningBots.set('acc-fast', { child: { pid: 111111 }, stop: () => {} });
+      mgr.runningBots.set('acc-stubborn', { child: { pid: 222222 }, stop: () => {} });
+
+      try {
+        await mgr.detachAndStopLocalProcessesForRestart(80);
+        assert.deepStrictEqual(killed, [{ pid: 222222, force: true }]);
+        assert.deepStrictEqual(unregistered.sort(), ['acc-fast', 'acc-stubborn']);
+        assert.strictEqual(mgr.runningBots.size, 0);
+      } finally {
+        ProcessRegistry.isPidAlive = origIsAlive;
+        ProcessRegistry.killPid = origKill;
+      }
+    });
+
+    it('server.js awaits detachAndStopLocalProcessesForRestart and AppContext includes avatarUrl in STATS_COMPARE_KEYS', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const rootDir = path.resolve(__dirname, '..');
+      const serverSrc = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
+      const appCtxSrc = fs.readFileSync(path.join(rootDir, 'public/src/context/AppContext.jsx'), 'utf8');
+
+      assert.match(serverSrc, /await\s+app\.multiBotManager\.detachAndStopLocalProcessesForRestart\(/);
+      assert.match(appCtxSrc, /STATS_COMPARE_KEYS[\s\S]*'avatarUrl'/);
+      assert.match(appCtxSrc, /STATS_COMPARE_KEYS\.every\(\(k\)\s*=>\s*prevLiveStats\[k\]\s*===\s*mergedStats\[k\]\)/);
+    });
+
+    it('MultiBotManager blocks new starts during shutdown, drains in-flight starts, and unregisters with pid/startTime guard', async () => {
+      const MultiBotManager = require('../src/application/services/MultiBotManager');
+      const ProcessRegistry = require('../src/infrastructure/process/ProcessRegistry');
+      const mgr = new MultiBotManager(null, null, null, null, { getIpcBus: () => ({ on: () => {} }) });
+
+      const unregisterCalls = [];
+      let stoppedInFlight = false;
+      mgr.processRegistry = {
+        unregister: (id, expected) => unregisterCalls.push({ id, expected }),
+        getActiveBots: () => ({})
+      };
+
+      const origIsAlive = ProcessRegistry.isPidAlive;
+      ProcessRegistry.isPidAlive = () => false;
+
+      mgr.startBotUseCase = {
+        execute: async (accId) => {
+          await new Promise((r) => setTimeout(r, 30));
+          mgr.runningBots.set(accId, {
+            child: { pid: 333333 },
+            startTime: 98765,
+            stop: () => { stoppedInFlight = true; }
+          });
+          return { success: true };
+        }
+      };
+
+      try {
+        const inFlight = mgr.startAccount('acc-inflight');
+        const shutdownPromise = mgr.detachAndStopLocalProcessesForRestart(200);
+        const rejectedStart = await mgr.startAccount('acc-new');
+
+        assert.strictEqual(rejectedStart.success, false);
+        await Promise.all([inFlight, shutdownPromise]);
+
+        assert.strictEqual(stoppedInFlight, true);
+        assert.strictEqual(mgr.runningBots.size, 0);
+        assert.deepStrictEqual(unregisterCalls, [
+          { id: 'acc-inflight', expected: { pid: 333333, startTime: 98765 } }
+        ]);
+      } finally {
+        ProcessRegistry.isPidAlive = origIsAlive;
+      }
     });
   });
 

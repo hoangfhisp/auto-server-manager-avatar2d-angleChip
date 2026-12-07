@@ -103,7 +103,6 @@
   background: rgba(0, 0, 0, 0.25);
   border: 1px solid var(--glass-border-subtle);
   border-radius: var(--radius-pill);
-  backdrop-filter: var(--blur-base);
   font-size: 0.76rem;
   color: var(--text-secondary);
   transition: var(--transition-normal);
@@ -143,7 +142,6 @@
   border-radius: var(--radius-pill);
   font-size: 0.78rem;
   font-weight: 500;
-  backdrop-filter: var(--blur-base);
   border: 1px solid transparent;
   transition: var(--transition-normal);
 }
@@ -172,6 +170,7 @@
   background: var(--apple-green);
   box-shadow: 0 0 10px var(--apple-green);
   animation: applePulse 2s infinite var(--ease-apple);
+  will-change: transform, box-shadow;
 }
 
 .status-stopped .pulse-dot {
@@ -205,8 +204,6 @@
   background: var(--glass-input-bg);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-pill);
-  backdrop-filter: var(--blur-base);
-  -webkit-backdrop-filter: var(--blur-base);
   box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.2);
   transition: border-color var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
   flex-shrink: 0;

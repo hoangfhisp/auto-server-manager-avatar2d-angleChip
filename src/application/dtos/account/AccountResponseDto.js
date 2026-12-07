@@ -47,6 +47,7 @@ class AccountResponseDto {
     this.autoState = runtimeInfo
       ? (runtimeInfo.autoState || { isRunning: false, autoType: null, status: 'idle', message: '' })
       : { isRunning: false, autoType: null, status: 'idle', message: '' };
+    this.eventState = runtimeInfo ? (runtimeInfo.eventState || null) : null;
     this.stats = runtimeInfo ? runtimeInfo.stats : {
       coins: 0,
       gold: 0,

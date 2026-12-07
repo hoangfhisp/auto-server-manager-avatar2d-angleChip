@@ -3,6 +3,16 @@
    Theme-Aware (Dark & Light) Glassmorphic Window & Sheet Engine
    ========================================================================== */
 
+html.modal-scroll-locked,
+body.modal-scroll-locked {
+  position: fixed !important;
+  left: 0;
+  right: 0;
+  width: 100%;
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+}
+
 /* 1. Modal Overlay Backdrop */
 .modal-overlay,
 .center-modal-overlay {
@@ -22,6 +32,7 @@
   justify-content: center !important;
   padding: 16px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   box-sizing: border-box;
   animation: appleFadeIn 0.2s var(--ease-apple);
 }
@@ -35,8 +46,6 @@
 .modal-card,
 .center-modal-card {
   background: var(--glass-card);
-  backdrop-filter: var(--blur-deep);
-  -webkit-backdrop-filter: var(--blur-deep);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-lg);
   width: 100%;
@@ -173,6 +182,7 @@
   flex-direction: column;
   gap: 16px;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   flex: 1;
   width: 100%;
   box-sizing: border-box;

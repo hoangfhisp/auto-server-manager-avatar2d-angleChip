@@ -52,9 +52,11 @@ class JavaDetector {
       }
     }
 
-    // 4. Common system installation paths on Linux
+    // 4. Common system installation paths on Linux / Termux
     if (!isWindows) {
+      const termuxBin = process.env.PREFIX ? path.join(process.env.PREFIX, 'bin') : '/data/data/com.termux/files/usr/bin';
       const commonLinuxDirs = [
+        termuxBin,
         '/usr/lib/jvm/java-8-openjdk-amd64/bin',
         '/usr/lib/jvm/java-1.8.0-openjdk/bin',
         '/usr/lib/jvm/java-8-openjdk/bin',

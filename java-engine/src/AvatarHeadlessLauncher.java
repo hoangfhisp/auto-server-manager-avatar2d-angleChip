@@ -452,6 +452,16 @@ public class AvatarHeadlessLauncher {
                         }
                     }
 
+                    long clWaitStart = System.currentTimeMillis();
+                    while (AvatarModAdapter.getClassLoader() == null
+                            && System.currentTimeMillis() - clWaitStart < 15000L) {
+                        Thread.sleep(500);
+                    }
+                    if (AvatarModAdapter.getClassLoader() == null) {
+                        System.err.println("⚠️ [CẢNH BÁO KHỞI ĐỘNG]: Chưa nạp được game MIDlet sau 15s (current="
+                                + AvatarModAdapter.getCurrentMidletName() + ")");
+                    }
+
                     System.out.println("[QUY TRÌNH] 2. Bắt đầu kết nối & đăng nhập tài khoản...");
                     lastLoginAttemptTime = System.currentTimeMillis();
                     AvatarModAdapter.login(customUser, customPass, finalServerId, finalServerName);
@@ -711,7 +721,8 @@ public class AvatarHeadlessLauncher {
 
                             // 4. Các thông báo nạp game bình thường -> Bỏ qua, chờ game nạp xong
                             if (lower.contains("đang lấy dữ liệu") || lower.contains("đang kết nối")
-                                    || lower.contains("đang tải") || lower.contains("xin chờ")
+                                    || lower.contains("đang tải") || lower.contains("đang cập nhật")
+                                    || lower.contains("xin chờ")
                                     || (lower.contains("đang đăng nhập") && !lower.contains("tài khoản đang đăng nhập"))) {
                                 // Cho game nạp tự nhiên, không ngắt vòng lặp
                             } else if (isCurrentlyOnline || (connectedNow && inWorldNow)) {
@@ -728,8 +739,12 @@ public class AvatarHeadlessLauncher {
                                     playerNullSince = 0;
                                     lastReportedPopupText = null;
                                     AvatarModAdapter.resetKeepAliveState();
+                                    AvatarModAdapter.cancelModAutoReconnect();
                                     System.out.println("[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\""
                                             + currentDialog + " (Thử lại sau 20s)...\"}");
+                                    if (System.getProperty("avatar.debug") != null) {
+                                        System.out.println("🔍 [NET_DEBUG] (on_error_popup): " + AvatarModAdapter.getNetworkDebugInfo());
+                                    }
                                     AvatarModAdapter.dismissCurrentDialogOnly();
                                     System.out.println(
                                             "⏳ [CHỜ KẾT NỐI LẠI]: Đang tạm dừng 20 giây trước khi tự động đăng nhập lại...");
@@ -756,15 +771,45 @@ public class AvatarHeadlessLauncher {
                                 if ((lower.contains("tài khoản đang đăng nhập") || lower.contains("đang online"))
                                         && (System.currentTimeMillis() - lastLoginAttemptTime < 15000L)) {
                                     AvatarModAdapter.dismissCurrentDialogOnly();
-                                } else {
+                                    continue;
+                                }
+                                boolean isConnectionErrorPopup = lower.contains("mất kết nối")
+                                        || lower.contains("kết nối thất bại")
+                                        || lower.contains("không thể kết nối")
+                                        || lower.contains("lỗi kết nối")
+                                        || lower.contains("bảo trì")
+                                        || lower.contains("quá tải")
+                                        || lower.contains("nơi khác")
+                                        || lower.contains("khác đăng nhập")
+                                        || lower.contains("máy khác")
+                                        || lower.contains("người đăng nhập")
+                                        || lower.contains("phiên làm việc")
+                                        || lower.contains("quá nhanh")
+                                        || lower.contains("tài khoản đang đăng nhập")
+                                        || lower.contains("đang online")
+                                        || lower.contains("timeout")
+                                        || lower.contains("socket")
+                                        || lower.contains("thất bại");
+                                if (isConnectionErrorPopup) {
+                                    if (lower.contains("mất kết nối")
+                                            && (System.currentTimeMillis() - lastLoginAttemptTime < 3000L)) {
+                                        AvatarModAdapter.dismissCurrentDialogOnly();
+                                        continue;
+                                    }
                                     isCurrentlyOnline = false;
                                     isCurrentlyOnlineHolder[0] = false;
                                     playerNullSince = 0;
                                     lastReportedPopupText = null;
                                     AvatarModAdapter.resetKeepAliveState();
+                                    AvatarModAdapter.cancelModAutoReconnect();
                                     System.out.println("[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\""
                                             + currentDialog + " (Thử lại sau 20s)...\"}");
+                                    if (System.getProperty("avatar.debug") != null) {
+                                        System.out.println("🔍 [NET_DEBUG] (on_error_popup): " + AvatarModAdapter.getNetworkDebugInfo());
+                                    }
                                     AvatarModAdapter.dismissCurrentDialogOnly();
+                                    AvatarModAdapter.cancelModAutoReconnect();
+                                    AvatarModAdapter.forceResetNetworkSocket();
                                     System.out.println(
                                             "⏳ [CHỜ KẾT NỐI LẠI]: Đang tạm dừng 20 giây trước khi tự động đăng nhập lại...");
                                     sleepWithCommandPoll(20000L, stdinLineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
@@ -774,6 +819,9 @@ public class AvatarHeadlessLauncher {
                                     AvatarModAdapter.login(customUser, customPass, finalServerId, finalServerName);
                                     continue;
                                 }
+                                // Popup thông tin khác (vd: lượt giải captcha còn lại, mã PIN chính xác...) -> Tự đóng, không ngắt socket
+                                AvatarModAdapter.dismissCurrentDialogOnly();
+                                continue;
                             }
                         }
 
@@ -785,14 +833,26 @@ public class AvatarHeadlessLauncher {
                         // 2.2.0. Phát hiện nhân vật bị ĐĂNG XUẤT hoặc ĐÓNG SOCKET MẤT KẾT NỐI
                         if (isCurrentlyOnline) {
                             if (!connected) {
+                                // Xác nhận lại sau 1 giây để tránh báo giả khi CPU chậm đang chuyển map
+                                try {
+                                    Thread.sleep(1000L);
+                                } catch (InterruptedException ignored) {
+                                }
+                                connected = AvatarModAdapter.isNetworkConnected();
+                            }
+                            if (!connected) {
                                 // Socket thực sự đã đóng
                                 isCurrentlyOnline = false;
                                 isCurrentlyOnlineHolder[0] = false;
                                 playerNullSince = 0;
                                 lastReportedPopupText = null;
                                 AvatarModAdapter.resetKeepAliveState();
+                                AvatarModAdapter.cancelModAutoReconnect();
                                 System.out.println(
                                         "⚠️ [ĐÓNG SOCKET / MẤT KẾT NỐI]: Socket đã đóng hoặc mất kết nối máy chủ!");
+                                if (System.getProperty("avatar.debug") != null) {
+                                    System.out.println("🔍 [NET_DEBUG] (on_socket_closed): " + AvatarModAdapter.getNetworkDebugInfo());
+                                }
                                 System.out.println(
                                         "[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\"Mất kết nối / Đóng socket, đang đăng nhập lại sau 20s...\"}");
                                 AvatarModAdapter.dismissCurrentDialogOnly();
@@ -815,6 +875,7 @@ public class AvatarHeadlessLauncher {
                                     playerNullSince = 0;
                                     lastReportedPopupText = null;
                                     AvatarModAdapter.resetKeepAliveState();
+                                    AvatarModAdapter.cancelModAutoReconnect();
                                     System.out.println(
                                             "⚠️ [ĐĂNG XUẤT KHỎI NHÂN VẬT]: Nhân vật đã rời khỏi game quá 5s!");
                                     System.out.println(
@@ -835,10 +896,10 @@ public class AvatarHeadlessLauncher {
                         }
 
                         // 2.2.1. Đang ở ngoài màn hình game (chưa online):
-                        // - Nếu socket đã đóng (!connected): Chờ tối đa 25 giây (bao gồm 20s timeout của game) rồi kết nối lại
-                        // - Nếu socket đang kết nối nhưng chưa vào map (!inWorld): Cho phép chờ tối đa 35 giây để game nạp xong
-                        boolean isSocketDead = !connected && (now - lastLoginAttemptTime > 25000L);
-                        boolean isStuckLoading = connected && !inWorld && (now - lastLoginAttemptTime > 35000L);
+                        // - Nếu socket đã đóng (!connected): Chờ tối đa 45 giây (bao gồm timeout của game trên ARM) rồi kết nối lại
+                        // - Nếu socket đang kết nối nhưng chưa vào map (!inWorld): Cho phép chờ tối đa 55 giây để game nạp xong
+                        boolean isSocketDead = !connected && (now - lastLoginAttemptTime > 45000L);
+                        boolean isStuckLoading = connected && !inWorld && (now - lastLoginAttemptTime > 55000L);
 
                         if (!isCurrentlyOnline && (isSocketDead || isStuckLoading)) {
                             isCurrentlyOnline = false;
@@ -846,7 +907,11 @@ public class AvatarHeadlessLauncher {
                             playerNullSince = 0;
                             lastReportedPopupText = null;
                             AvatarModAdapter.resetKeepAliveState();
+                            AvatarModAdapter.cancelModAutoReconnect();
                             System.out.println("⚠️ [CHƯA VÀO ĐƯỢC GAME]: Tự động kết nối lại sau 20 giây...");
+                            if (System.getProperty("avatar.debug") != null) {
+                                System.out.println("🔍 [NET_DEBUG] (on_not_in_game): " + AvatarModAdapter.getNetworkDebugInfo());
+                            }
                             System.out.println(
                                     "[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\"Đang kết nối lại máy chủ sau 20s...\"}");
                             AvatarModAdapter.dismissCurrentDialogOnly();
@@ -932,13 +997,30 @@ public class AvatarHeadlessLauncher {
 
                                 // 2. Kích hoạt cơ chế tự động Giữ kết nối có sẵn của Game Mod
                                 AvatarModAdapter.enableBuiltinKeepAlive();
+                                AvatarModAdapter.cancelModAutoReconnect();
+                                if (System.getProperty("avatar.debug") != null) {
+                                    System.out.println("🔍 [NET_DEBUG] (after_online): " + AvatarModAdapter.getNetworkDebugInfo());
+                                }
 
                                 // 3. Tự động khôi phục Auto đã chạy trước đó sau khi đăng nhập / kết nối lại thành công (CHỈ KHI CHƯA HOÀN THÀNH MỤC TIÊU)
                                 if (persistentAutoHolder[0] != null && !persistentAutoHolder[0].trim().isEmpty() && !AvatarModAdapter.isTargetReached()) {
                                     final String toRestore = persistentAutoHolder[0];
+                                    final String autoLabel;
+                                    if ("farm".equalsIgnoreCase(toRestore)) {
+                                        autoLabel = "Auto Nông Trại";
+                                    } else if ("diamond".equalsIgnoreCase(toRestore) || "kc".equalsIgnoreCase(toRestore)) {
+                                        autoLabel = "Auto Đào Kim Cương";
+                                    } else if ("fish".equalsIgnoreCase(toRestore) || "cau_ca".equalsIgnoreCase(toRestore)) {
+                                        autoLabel = "Auto Câu Cá";
+                                    } else if ("sell_ore".equalsIgnoreCase(toRestore) || "banda".equalsIgnoreCase(toRestore) || "stone".equalsIgnoreCase(toRestore)) {
+                                        autoLabel = "Auto Bán Đá";
+                                    } else {
+                                        autoLabel = toRestore;
+                                    }
                                     try {
                                         Thread.sleep(2000); // Chờ chuyển map hoàn tất
                                         if (!AvatarModAdapter.isTargetReached() && persistentAutoHolder[0] != null) {
+                                            System.out.println("🔄 [KHÔI PHỤC AUTO]: Đang tự động chạy lại " + autoLabel + " sau khi kết nối lại...");
                                             AvatarModAdapter.startAuto(toRestore);
                                         }
                                     } catch (Throwable ignored) {

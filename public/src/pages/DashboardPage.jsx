@@ -100,9 +100,9 @@ window.DashboardPage = function DashboardPage() {
   const isHandlingPopStateRef = React.useRef(false);
   const [isMobile, setIsMobile] = React.useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 768 : false));
 
-  // Restore ?file=<fileId> once files load
+  // Restore ?file=<fileId> once files and server activeFileId load
   React.useEffect(() => {
-    if (urlFileRestoredRef.current || !initialUrlParams.file || !Array.isArray(files) || files.length === 0) return;
+    if (urlFileRestoredRef.current || !activeFileId || !initialUrlParams.file || !Array.isArray(files) || files.length === 0) return;
     const match = files.find((f) => f.id === initialUrlParams.file);
     urlFileRestoredRef.current = true;
     if (match && match.id !== activeFileId && handleSwitchFile) {
@@ -1025,7 +1025,7 @@ window.DashboardPage = function DashboardPage() {
 
       {selectedLogAccount && window.AccountLogsModal && (
         <window.AccountLogsModal
-          account={selectedLogAccount}
+          account={accounts.find(a => a.id === selectedLogAccount.id) || selectedLogAccount}
           isAdmin={true}
           onClose={() => setSelectedLogAccount(null)}
         />

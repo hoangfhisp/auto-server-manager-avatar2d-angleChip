@@ -2,7 +2,7 @@
  * Navbar Component (Presentation Layer)
  * Porsche & Apple Minimalist Floating Header with Vector Icons, Status Capsule & User Auth Badge
  */
-window.Navbar = function Navbar({
+window.Navbar = React.memo(function Navbar({
   isAnyRunning,
   runningCount,
   status,
@@ -27,7 +27,7 @@ window.Navbar = function Navbar({
 
         <div className="brand-text">
           <h1>AVATAR2D AUTO</h1>
-          <span className="badge-cpanel">Precision Architecture • Node.js React 18</span>
+          <span className="badge-cpanel">© 2026 AVATAR2D AUTO • All rights reserved.</span>
         </div>
       </div>
 
@@ -97,4 +97,15 @@ window.Navbar = function Navbar({
       </div>
     </header>
   );
-};
+}, (prev, next) =>
+  prev.isAnyRunning === next.isAnyRunning &&
+  prev.runningCount === next.runningCount &&
+  prev.status === next.status &&
+  prev.theme === next.theme &&
+  prev.isAdminView === next.isAdminView &&
+  prev.currentUser === next.currentUser &&
+  prev.onOpenAdmin === next.onOpenAdmin &&
+  prev.onOpenSettings === next.onOpenSettings &&
+  prev.onLogout === next.onLogout &&
+  prev.toggleTheme === next.toggleTheme
+);

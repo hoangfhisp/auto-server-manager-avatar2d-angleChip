@@ -3,6 +3,35 @@
  * Reusable Porsche & Apple Minimalist Liquid Glass Modal Container
  * Portal-rendered directly onto document.body to prevent stacking context & clipping issues.
  */
+if (typeof window !== 'undefined' && !window.__modalScrollLock) {
+  window.__modalScrollLock = (() => {
+    let lockCount = 0;
+    let savedScrollY = 0;
+    return {
+      lock() {
+        if (typeof document === 'undefined') return;
+        if (lockCount === 0) {
+          savedScrollY = window.scrollY || window.pageYOffset || 0;
+          document.documentElement.classList.add('modal-scroll-locked');
+          document.body.classList.add('modal-scroll-locked');
+          document.body.style.top = `-${savedScrollY}px`;
+        }
+        lockCount += 1;
+      },
+      unlock() {
+        if (typeof document === 'undefined' || lockCount <= 0) return;
+        lockCount -= 1;
+        if (lockCount === 0) {
+          document.documentElement.classList.remove('modal-scroll-locked');
+          document.body.classList.remove('modal-scroll-locked');
+          document.body.style.top = '';
+          window.scrollTo(0, savedScrollY);
+        }
+      }
+    };
+  })();
+}
+
 window.ModalBase = function ModalBase({
   title,
   subtitle,
@@ -16,6 +45,14 @@ window.ModalBase = function ModalBase({
   zIndex = 9999
 }) {
   const mouseDownOnOverlayRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (window.__modalScrollLock) {
+      window.__modalScrollLock.lock();
+      return () => window.__modalScrollLock.unlock();
+    }
+    return undefined;
+  }, []);
 
   const modalContent = (
     <div

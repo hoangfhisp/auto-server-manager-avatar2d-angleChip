@@ -946,7 +946,7 @@ window.UserDashboardPage = function UserDashboardPage() {
       {/* Bot Logs Modal (System & Auto Events Only) */}
       {selectedLogAccount && window.AccountLogsModal && (
         <window.AccountLogsModal
-          account={selectedLogAccount}
+          account={userAccounts.find(a => a.id === selectedLogAccount.id) || selectedLogAccount}
           isAdmin={false}
           onClose={() => setSelectedLogAccount(null)}
         />
