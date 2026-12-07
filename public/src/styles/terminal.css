@@ -121,8 +121,6 @@
   margin-top: -34px;
   margin-right: 6px;
   background: var(--glass-card);
-  backdrop-filter: var(--blur-deep);
-  -webkit-backdrop-filter: var(--blur-deep);
   border: 1px solid var(--apple-blue);
   color: var(--text-primary);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4), 0 0 10px rgba(10, 132, 255, 0.3);

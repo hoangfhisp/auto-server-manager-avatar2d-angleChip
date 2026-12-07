@@ -1542,8 +1542,6 @@ button .tx-spinner-circular {
 /* Renew Mode Banner (Zero-Inline-Styles) */
 .rent-renew-banner {
   background: var(--glass-card);
-  backdrop-filter: var(--blur-base);
-  -webkit-backdrop-filter: var(--blur-base);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-md);
   padding: 16px 18px;

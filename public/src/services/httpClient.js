@@ -22,6 +22,13 @@
     failedQueue = [];
   };
 
+  const runWithRefreshLock = async (fn) => {
+    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+      return navigator.locks.request('avatar_auth_refresh_lock', fn);
+    }
+    return fn();
+  };
+
   const axiosInstance = (window.axios ? window.axios.create : null) ? window.axios.create({
     baseURL: '',
     timeout: 15000,
@@ -88,8 +95,8 @@
           isRefreshing = true;
 
           try {
-            // Gọi silent refresh token (cookie HttpOnly được browser tự gửi)
-            const refreshRes = await axios.post('/api/auth/refresh', {}, { withCredentials: true });
+            // Gọi silent refresh token (cookie HttpOnly được browser tự gửi, khóa chéo tab qua Web Locks)
+            const refreshRes = await runWithRefreshLock(() => axios.post('/api/auth/refresh', {}, { withCredentials: true }));
             const refreshData = refreshRes.data;
 
             if (refreshData && refreshData.success && refreshData.data && refreshData.data.accessToken) {
@@ -142,4 +149,5 @@
 
   window.httpClient = axiosInstance;
   window.tokenManager = tokenManager;
+  window.runWithRefreshLock = runWithRefreshLock;
 })(window);

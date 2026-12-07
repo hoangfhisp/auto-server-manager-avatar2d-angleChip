@@ -13,11 +13,43 @@ function formatUptime(seconds) {
   return `${h}:${m}:${s}`;
 }
 
+function appendUniqueLogs(existing = [], incoming = [], limit = 300) {
+  const merged = Array.isArray(existing) ? [...existing] : [];
+  const seen = new Set(
+    merged.slice(-80).map(l => `${l.timestamp || ''}|${l.accountId || ''}|${l.username || ''}|${l.text || ''}`)
+  );
+  for (const l of (Array.isArray(incoming) ? incoming : [])) {
+    if (!l) continue;
+    const key = `${l.timestamp || ''}|${l.accountId || ''}|${l.username || ''}|${l.text || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(l);
+  }
+  return merged.slice(-limit);
+}
+
+function mergeFetchedLogs(fetchedFromServer = [], currentLocal = [], fetchStartedAt = 0, limit = 300) {
+  const base = Array.isArray(fetchedFromServer) ? [...fetchedFromServer] : [];
+  const seen = new Set(
+    base.map(l => `${l.timestamp || ''}|${l.accountId || ''}|${l.username || ''}|${l.text || ''}`)
+  );
+  for (const l of (Array.isArray(currentLocal) ? currentLocal : [])) {
+    if (!l || typeof l._sseReceivedAt !== 'number' || l._sseReceivedAt < (fetchStartedAt - 1000)) {
+      continue;
+    }
+    const key = `${l.timestamp || ''}|${l.accountId || ''}|${l.username || ''}|${l.text || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    base.push(l);
+  }
+  return base.slice(-limit);
+}
+
 window.AppProvider = function AppProvider({ children }) {
   const [status, setStatus] = useState(null);
   const [files, setFiles] = useState([]);
   const [proxies, setProxies] = useState([]);
-  const [activeFileId, setActiveFileId] = useState('file_1');
+  const [activeFileId, setActiveFileId] = useState(null);
   const [accounts, setAccounts] = useState([]);
   const [logs, setLogs] = useState([]);
   const [logFilter, setLogFilter] = useState('all');
@@ -31,9 +63,80 @@ window.AppProvider = function AppProvider({ children }) {
   const isAdmin = Boolean(currentUser && String(currentUser.role || '').toLowerCase() === 'admin');
 
   const sseRef = useRef(null);
+  const wsRef = useRef(null);
   const terminalRef = useRef(null);
   const lastFetchAccountsTimeRef = useRef(0);
   const initialHydratedUserIdRef = useRef(null);
+  const liveRuntimeRef = useRef({});
+  const broadcastChannelRef = useRef(null);
+  const tabIdRef = useRef(`tab_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+
+  const mergeAccountsWithLiveRuntime = useCallback((fetchedAccounts = [], fetchStartedAt = 0) => {
+    const now = Date.now();
+    return (Array.isArray(fetchedAccounts) ? fetchedAccounts : []).map((acc) => {
+      if (!acc.isRunning) {
+        delete liveRuntimeRef.current[acc.id];
+        return { ...acc, stats: acc.stats };
+      }
+
+      const accRunKey = acc.pid || acc.runningPid || null;
+      let live = liveRuntimeRef.current[acc.id];
+      if (live && live.runKey && accRunKey && live.runKey !== accRunKey) {
+        delete liveRuntimeRef.current[acc.id];
+        live = null;
+      }
+
+      let nextStats = acc.stats;
+
+      if (live && live.stats) {
+        const fetchedUpdatedAt = acc.stats?.statsUpdatedAt || 0;
+        const liveUpdatedAt = live.stats.statsUpdatedAt || 0;
+        const isLiveFresher = (liveUpdatedAt > 0 && liveUpdatedAt >= fetchedUpdatedAt) || live.statsTs >= (fetchStartedAt - 200);
+
+        if (isLiveFresher) {
+          nextStats = {
+            ...(acc.stats || {}),
+            ...live.stats,
+            ...(acc.stats?.avatarUrl && !live.stats.avatarUrl ? { avatarUrl: acc.stats.avatarUrl } : {}),
+            _receivedAt: live.stats._receivedAt || live.statsTs || now
+          };
+        } else if (acc.stats && live.stats.farmingCountdown === acc.stats.farmingCountdown && live.stats.sellOreTime === acc.stats.sellOreTime) {
+          nextStats = {
+            ...acc.stats,
+            _receivedAt: live.stats._receivedAt || live.statsTs || now
+          };
+          liveRuntimeRef.current[acc.id] = { ...live, runKey: accRunKey || live.runKey || null, stats: nextStats, statsTs: now };
+        } else if (acc.stats) {
+          nextStats = { ...acc.stats, _receivedAt: now };
+          liveRuntimeRef.current[acc.id] = { ...live, runKey: accRunKey || live.runKey || null, stats: nextStats, statsTs: now };
+        }
+      } else if (acc.stats) {
+        const isFreshSnapshot = !acc.stats.statsUpdatedAt || (now - acc.stats.statsUpdatedAt) <= 10000;
+        nextStats = isFreshSnapshot ? { ...acc.stats, _receivedAt: now } : { ...acc.stats };
+        liveRuntimeRef.current[acc.id] = { runKey: accRunKey, stats: nextStats, statsTs: now, statsServerTs: 0 };
+      }
+
+      if (!live) {
+        return { ...acc, stats: nextStats };
+      }
+
+      if (accRunKey && !live.runKey) {
+        liveRuntimeRef.current[acc.id] = { ...live, runKey: accRunKey };
+      }
+
+      const nextAcc = { ...acc, stats: nextStats };
+      if (live.accountState && live.accountStateTs >= (fetchStartedAt - 200)) {
+        nextAcc.accountState = live.accountState;
+      }
+      if (live.autoState && live.autoStateTs >= (fetchStartedAt - 200)) {
+        nextAcc.autoState = live.autoState;
+      }
+      if (live.eventState && live.eventStateTs >= (fetchStartedAt - 200)) {
+        nextAcc.eventState = live.eventState;
+      }
+      return nextAcc;
+    });
+  }, []);
 
   // Check session via HttpOnly Cookie refresh on mount
   useEffect(() => {
@@ -75,19 +178,21 @@ window.AppProvider = function AppProvider({ children }) {
               const userData = meRes.data;
               const isAdmin = String(userData.role || '').toLowerCase() === 'admin';
 
+              initialHydratedUserIdRef.current = userData.id || userData.email || 'hydrated';
               setCurrentUser(userData);
               setIsAuthenticated(true);
               window.ApiClient.setCurrentUser(userData);
 
               // Pre-fetch critical data in parallel so the page is 100% loaded before reveal
+              const accountsFetchStartedAt = Date.now();
               const preTasks = [
                 window.ApiClient.getAccounts().then(res => {
-                  if (res && res.success) setAccounts(res.accounts || []);
+                  if (res && res.success) setAccounts(mergeAccountsWithLiveRuntime(res.accounts || [], accountsFetchStartedAt));
                 }).catch(() => { }),
                 window.ApiClient.getStatus().then(res => {
                   if (res && res.success) {
                     setStatus(res);
-                    setActiveFileId(prev => (prev ? prev : (res.activeFileId || 'file_1')));
+                    setActiveFileId(prev => prev || res.activeFileId || 'file_1');
                   }
                 }).catch(() => { })
               ];
@@ -108,6 +213,7 @@ window.AppProvider = function AppProvider({ children }) {
               }
 
               if (isAdmin) {
+                const logsFetchStartedAt = Date.now();
                 preTasks.push(
                   window.ApiClient.getFiles().then(res => {
                     if (res && res.success) setFiles(res.files || []);
@@ -116,7 +222,7 @@ window.AppProvider = function AppProvider({ children }) {
                     if (res && res.success) setProxies(res.proxies || []);
                   }).catch(() => { }),
                   window.ApiClient.getLogs().then(res => {
-                    if (res && res.success) setLogs(res.logs || []);
+                    if (res && res.success) setLogs(prev => mergeFetchedLogs(res.logs || [], prev, logsFetchStartedAt, 300));
                   }).catch(() => { }),
                   window.ApiClient.getAvailableJars().then(res => {
                     if (res && res.success) setAvailableJars(res.jars || []);
@@ -126,7 +232,6 @@ window.AppProvider = function AppProvider({ children }) {
 
               await Promise.all(preTasks);
 
-              initialHydratedUserIdRef.current = userData.id || userData.email || 'hydrated';
               await finalizeLoading();
               if (!isMounted) return;
               setIsAuthLoading(false);
@@ -151,9 +256,14 @@ window.AppProvider = function AppProvider({ children }) {
     const handleUnauthorized = () => {
       if (isMounted) {
         initialHydratedUserIdRef.current = null;
+        liveRuntimeRef.current = {};
         if (sseRef.current) {
           try { sseRef.current.close(); } catch (e) {}
           sseRef.current = null;
+        }
+        if (wsRef.current) {
+          try { wsRef.current.close(); } catch (e) {}
+          wsRef.current = null;
         }
         setAccounts([]);
         setFiles([]);
@@ -178,6 +288,7 @@ window.AppProvider = function AppProvider({ children }) {
       window.tokenManager.setAccessToken(token);
     }
     // Clean old state immediately to prevent ghost accounts across user sessions
+    liveRuntimeRef.current = {};
     setAccounts([]);
     setFiles([]);
     setProxies([]);
@@ -190,12 +301,26 @@ window.AppProvider = function AppProvider({ children }) {
 
   const logoutUser = useCallback(async () => {
     initialHydratedUserIdRef.current = null;
+    liveRuntimeRef.current = {};
+    if (broadcastChannelRef.current) {
+      try {
+        broadcastChannelRef.current.postMessage({
+          channel: 'avatar_realtime_v1',
+          senderTabId: tabIdRef.current,
+          type: 'auth:logout'
+        });
+      } catch (e) {}
+    }
     try {
       if (window.authService) await window.authService.logout();
     } catch (e) { }
     if (sseRef.current) {
       try { sseRef.current.close(); } catch (e) {}
       sseRef.current = null;
+    }
+    if (wsRef.current) {
+      try { wsRef.current.close(); } catch (e) {}
+      wsRef.current = null;
     }
     setAccounts([]);
     setFiles([]);
@@ -214,7 +339,20 @@ window.AppProvider = function AppProvider({ children }) {
   }, [theme]);
 
   const toggleTheme = useCallback(() => {
-    setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
+    setTheme(prev => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      if (broadcastChannelRef.current) {
+        try {
+          broadcastChannelRef.current.postMessage({
+            channel: 'avatar_realtime_v1',
+            senderTabId: tabIdRef.current,
+            type: 'theme:change',
+            payload: next
+          });
+        } catch (e) {}
+      }
+      return next;
+    });
   }, []);
 
   // Fetchers
@@ -224,7 +362,7 @@ window.AppProvider = function AppProvider({ children }) {
       const data = await window.ApiClient.getStatus();
       if (data.success) {
         setStatus(data);
-        setActiveFileId(prev => (prev ? prev : (data.activeFileId || 'file_1')));
+        setActiveFileId(prev => prev || data.activeFileId || 'file_1');
       }
     } catch (e) { }
   }, [isAdmin]);
@@ -235,7 +373,7 @@ window.AppProvider = function AppProvider({ children }) {
       const data = await window.ApiClient.getFiles();
       if (data.success) {
         setFiles(data.files || []);
-        setActiveFileId(prev => (prev ? prev : (data.activeFileId || (data.files && data.files[0] ? data.files[0].id : 'file_1'))));
+        setActiveFileId(prev => prev || data.activeFileId || (data.files && data.files[0] ? data.files[0].id : 'file_1'));
       }
     } catch (e) { }
   }, [isAdmin]);
@@ -256,13 +394,14 @@ window.AppProvider = function AppProvider({ children }) {
       return;
     }
     lastFetchAccountsTimeRef.current = now;
+    const fetchStartedAt = now;
     try {
       const data = await window.ApiClient.getAccounts();
       if (data.success) {
-        setAccounts(data.accounts || []);
+        setAccounts(mergeAccountsWithLiveRuntime(data.accounts || [], fetchStartedAt));
       }
     } catch (e) { }
-  }, []);
+  }, [mergeAccountsWithLiveRuntime]);
 
   const fetchJars = useCallback(async () => {
     if (!isAdmin) return;
@@ -275,8 +414,9 @@ window.AppProvider = function AppProvider({ children }) {
   const fetchLogs = useCallback(async () => {
     if (!isAdmin) return;
     try {
+      const fetchStartedAt = Date.now();
       const data = await window.ApiClient.getLogs();
-      if (data.success) setLogs(data.logs || []);
+      if (data.success) setLogs(prev => mergeFetchedLogs(data.logs || [], prev, fetchStartedAt, 300));
     } catch (e) { }
   }, [isAdmin]);
 
@@ -313,163 +453,491 @@ window.AppProvider = function AppProvider({ children }) {
     let botStatusTimer = null;
     let logFlushTimer = null;
     let pendingLogs = [];
+    let hasConnectedOnce = false;
+    let lastSseOwnActivityAt = Date.now();
+    let lastLiveDataPushAt = Date.now();
+    let activeTransport = 'none';
+    window.__appSseActive = true;
 
-    const connectSSE = async () => {
-      if (isCancelled) return;
-      if (sseRef.current) {
-        try { sseRef.current.close(); } catch (e) {}
-        sseRef.current = null;
-      }
+    const expectedUserId = currentUser?.id ? String(currentUser.id) : '';
+    const expectedRole = String(currentUser?.role || 'USER').toUpperCase();
+    const tabId = tabIdRef.current;
 
-      let ticket = '';
+    const bc = (typeof window !== 'undefined' && typeof window.BroadcastChannel === 'function')
+      ? new window.BroadcastChannel('avatar_realtime_v1')
+      : null;
+    broadcastChannelRef.current = bc;
+
+    const postCrossTab = (type, payload) => {
+      if (!bc || isCancelled) return;
       try {
-        const ticketRes = window.systemService && window.systemService.issueSseTicket
-          ? await window.systemService.issueSseTicket()
-          : null;
-        ticket = ticketRes?.ticket || ticketRes?.data?.ticket || '';
-      } catch (err) {
-        ticket = '';
-      }
+        bc.postMessage({
+          channel: 'avatar_realtime_v1',
+          senderTabId: tabId,
+          userId: expectedUserId,
+          role: expectedRole,
+          type,
+          payload
+        });
+      } catch (e) {}
+    };
 
-      if (isCancelled) return;
-      if (!ticket) {
-        if (reconnectTimer) clearTimeout(reconnectTimer);
-        reconnectTimer = setTimeout(connectSSE, 4000);
+    const STATS_COMPARE_KEYS = [
+      'coins', 'gold', 'lockedGold', 'earnedCoins', 'collectedHearts',
+      'kcx', 'nhb', 'fishCaught', 'sharkCaught', 'farmingCountdown',
+      'farmingTime', 'sellOreTime', 'currentZone', 'isAutoRunning',
+      'autoType', 'farmingStatus', 'currentAction'
+    ];
+
+    const handleLogEvent = (log, fromBroadcast = false) => {
+      if (!log) return;
+      if (!fromBroadcast) {
+        log._sseReceivedAt = log._sseReceivedAt || Date.now();
+        postCrossTab('log', log);
+      }
+      window.dispatchEvent(new CustomEvent('sse:log', { detail: log }));
+      if (!logFlushTimer) {
+        setLogs((prev) => appendUniqueLogs(prev, [log], 300));
+        logFlushTimer = setTimeout(() => {
+          logFlushTimer = null;
+          if (pendingLogs.length === 0) return;
+          const batch = pendingLogs;
+          pendingLogs = [];
+          setLogs((prev) => appendUniqueLogs(prev, batch, 300));
+        }, 80);
+      } else {
+        pendingLogs.push(log);
+      }
+    };
+
+    const handleBotStatusChanged = (payload = null, fromBroadcast = false) => {
+      if (payload && payload.accountId && (payload.running === false || payload.isRunning === false)) {
+        delete liveRuntimeRef.current[payload.accountId];
+      }
+      if (!fromBroadcast) postCrossTab('bot-status-changed', payload || { timestamp: Date.now() });
+      if (botStatusTimer) clearTimeout(botStatusTimer);
+      botStatusTimer = setTimeout(() => {
+        fetchAccounts();
+        if (isAdmin) {
+          fetchStatus();
+          fetchFiles();
+          fetchProxies();
+        }
+      }, 120);
+    };
+
+    const handleProxyStatusChanged = (fromBroadcast = false) => {
+      if (!fromBroadcast) postCrossTab('proxy-status-changed', { timestamp: Date.now() });
+      fetchAccounts();
+      if (isAdmin) {
+        fetchProxies();
+      }
+    };
+
+    const handleBalanceUpdated = (payload, fromBroadcast = false) => {
+      if (!payload) return;
+      if (!fromBroadcast) postCrossTab('balance-updated', payload);
+      if (!payload.userId || String(payload.userId) === expectedUserId) {
+        if (typeof payload.newBalance === 'number') {
+          window.__initialBalance = payload.newBalance;
+        }
+        window.dispatchEvent(new CustomEvent('balance:updated', { detail: payload }));
+      }
+    };
+
+    const handleBotStatsEvent = (payload, fromBroadcast = false) => {
+      if (!payload || !payload.accountId || !payload.stats) return;
+      const now = Date.now();
+      const liveEntry = liveRuntimeRef.current[payload.accountId] || {};
+      const incomingServerTs = typeof payload._serverTs === 'number' ? payload._serverTs : 0;
+      if (incomingServerTs && liveEntry.statsServerTs && incomingServerTs < liveEntry.statsServerTs) {
         return;
       }
 
-      const es = new EventSource(`/api/events?ticket=${encodeURIComponent(ticket)}`);
-      sseRef.current = es;
+      const prevLiveStats = liveEntry.stats;
+      if (
+        payload.stats.statsUpdatedAt &&
+        prevLiveStats?.statsUpdatedAt &&
+        payload.stats.statsUpdatedAt < prevLiveStats.statsUpdatedAt
+      ) {
+        return;
+      }
 
-      es.addEventListener('log', (e) => {
-        try {
-          const log = JSON.parse(e.data);
-          pendingLogs.push(log);
-          if (!logFlushTimer) {
-            logFlushTimer = setTimeout(() => {
-              logFlushTimer = null;
-              if (pendingLogs.length === 0) return;
-              const batch = pendingLogs;
-              pendingLogs = [];
-              setLogs((prev) => [...prev, ...batch].slice(-300));
-            }, 150);
-          }
-        } catch (err) { }
-      });
+      const hasNewStatsTick =
+        (payload.stats.statsUpdatedAt && payload.stats.statsUpdatedAt !== prevLiveStats?.statsUpdatedAt) ||
+        payload.stats.farmingCountdown !== prevLiveStats?.farmingCountdown ||
+        payload.stats.sellOreTime !== prevLiveStats?.sellOreTime;
 
-      es.addEventListener('bot-status-changed', () => {
-        if (botStatusTimer) clearTimeout(botStatusTimer);
-        botStatusTimer = setTimeout(() => {
-          fetchAccounts();
-          if (isAdmin) {
-            fetchStatus();
-            fetchFiles();
-            fetchProxies();
-          }
-        }, 120);
-      });
+      const receivedAt = hasNewStatsTick
+        ? (payload.stats._receivedAt || now)
+        : (prevLiveStats?._receivedAt || payload.stats._receivedAt || now);
 
-      es.addEventListener('proxy-status-changed', () => {
-        fetchAccounts();
-        if (isAdmin) {
-          fetchProxies();
-        }
-      });
+      const incomingStats = { ...payload.stats, _receivedAt: receivedAt };
+      const isDuplicate = Boolean(
+        prevLiveStats &&
+        STATS_COMPARE_KEYS.every((k) => prevLiveStats[k] === incomingStats[k])
+      );
 
-      es.addEventListener('balance-updated', (e) => {
-        try {
-          const payload = JSON.parse(e.data);
-          if (!payload) return;
-          if (!payload.userId || String(payload.userId) === String(currentUser.id)) {
-            if (typeof payload.newBalance === 'number') {
-              window.__initialBalance = payload.newBalance;
-            }
-            window.dispatchEvent(new CustomEvent('balance:updated', { detail: payload }));
-          }
-        } catch (err) { }
-      });
-
-      es.addEventListener('bot-stats', (e) => {
-        try {
-          const payload = JSON.parse(e.data);
-          if (payload && payload.accountId && payload.stats) {
-            setAccounts(prev => prev.map(acc => {
-              if (acc.id === payload.accountId) {
-                return { ...acc, stats: { ...acc.stats, ...payload.stats } };
-              }
-              return acc;
-            }));
-          }
-        } catch (err) { }
-      });
-
-      es.addEventListener('bot-account-status', (e) => {
-        try {
-          const payload = JSON.parse(e.data);
-          if (payload && payload.accountId && payload.state) {
-            setAccounts(prev => prev.map(acc => {
-              if (acc.id === payload.accountId) {
-                return { ...acc, accountState: payload.state };
-              }
-              return acc;
-            }));
-          }
-        } catch (err) { }
-      });
-
-      es.addEventListener('bot-auto-status', (e) => {
-        try {
-          const payload = JSON.parse(e.data);
-          if (payload && payload.accountId && payload.autoState) {
-            setAccounts(prev => prev.map(acc => {
-              if (acc.id === payload.accountId) {
-                return { ...acc, autoState: payload.autoState };
-              }
-              return acc;
-            }));
-          }
-        } catch (err) { }
-      });
-
-      es.addEventListener('clear-logs', () => {
-        pendingLogs = [];
-        if (logFlushTimer) {
-          clearTimeout(logFlushTimer);
-          logFlushTimer = null;
-        }
-        setLogs([]);
-      });
-
-      es.addEventListener('jre_progress', (e) => {
-        try {
-          const p = JSON.parse(e.data);
-          if (window.__setJreProgress) {
-            window.__setJreProgress({ visible: true, percent: p.percent || 0, message: p.message || '' });
-          }
-          if (p.ready) {
-            setTimeout(() => {
-              if (window.__setJreProgress) {
-                window.__setJreProgress(prev => ({ ...prev, visible: false }));
-              }
-              fetchStatus();
-            }, 2000);
-          }
-        } catch (err) { }
-      });
-
-      es.onerror = () => {
-        try { es.close(); } catch (err) {}
-        if (sseRef.current === es) {
-          sseRef.current = null;
-        }
-        if (!isCancelled) {
-          if (reconnectTimer) clearTimeout(reconnectTimer);
-          reconnectTimer = setTimeout(connectSSE, 4000);
-        }
+      liveRuntimeRef.current[payload.accountId] = {
+        ...liveEntry,
+        stats: { ...(prevLiveStats || {}), ...incomingStats },
+        statsTs: now,
+        statsServerTs: incomingServerTs || liveEntry.statsServerTs || 0
       };
+
+      if (!fromBroadcast) {
+        postCrossTab('bot-stats', { ...payload, stats: incomingStats });
+      }
+
+      if (isDuplicate) return;
+
+      setAccounts(prev => {
+        let changed = false;
+        const next = prev.map(acc => {
+          if (acc.id !== payload.accountId) return acc;
+          changed = true;
+          return { ...acc, stats: { ...acc.stats, ...incomingStats } };
+        });
+        return changed ? next : prev;
+      });
     };
 
-    connectSSE();
+    const handleAccountStatusEvent = (payload, fromBroadcast = false) => {
+      if (!payload || !payload.accountId || !payload.state) return;
+      const now = Date.now();
+      const liveEntry = liveRuntimeRef.current[payload.accountId] || {};
+      const incomingServerTs = typeof payload._serverTs === 'number' ? payload._serverTs : 0;
+      if (incomingServerTs && liveEntry.accountStateServerTs && incomingServerTs < liveEntry.accountStateServerTs) {
+        return;
+      }
+      if (liveEntry.accountState && JSON.stringify(liveEntry.accountState) === JSON.stringify(payload.state)) {
+        return;
+      }
+      liveRuntimeRef.current[payload.accountId] = {
+        ...liveEntry,
+        accountState: payload.state,
+        accountStateTs: now,
+        accountStateServerTs: incomingServerTs || liveEntry.accountStateServerTs || 0
+      };
+      if (!fromBroadcast) postCrossTab('bot-account-status', payload);
+      setAccounts(prev => prev.map(acc => (acc.id === payload.accountId ? { ...acc, accountState: payload.state } : acc)));
+    };
+
+    const handleAutoStatusEvent = (payload, fromBroadcast = false) => {
+      if (!payload || !payload.accountId || !payload.autoState) return;
+      const now = Date.now();
+      const liveEntry = liveRuntimeRef.current[payload.accountId] || {};
+      const incomingServerTs = typeof payload._serverTs === 'number' ? payload._serverTs : 0;
+      if (incomingServerTs && liveEntry.autoStateServerTs && incomingServerTs < liveEntry.autoStateServerTs) {
+        return;
+      }
+      if (liveEntry.autoState && JSON.stringify(liveEntry.autoState) === JSON.stringify(payload.autoState)) {
+        return;
+      }
+      liveRuntimeRef.current[payload.accountId] = {
+        ...liveEntry,
+        autoState: payload.autoState,
+        autoStateTs: now,
+        autoStateServerTs: incomingServerTs || liveEntry.autoStateServerTs || 0
+      };
+      if (!fromBroadcast) postCrossTab('bot-auto-status', payload);
+      setAccounts(prev => prev.map(acc => (acc.id === payload.accountId ? { ...acc, autoState: payload.autoState } : acc)));
+    };
+
+    const handleEventStatusEvent = (payload, fromBroadcast = false) => {
+      if (!payload || !payload.accountId || !payload.eventState) return;
+      const now = Date.now();
+      const liveEntry = liveRuntimeRef.current[payload.accountId] || {};
+      const incomingServerTs = typeof payload._serverTs === 'number' ? payload._serverTs : 0;
+      if (incomingServerTs && liveEntry.eventStateServerTs && incomingServerTs < liveEntry.eventStateServerTs) {
+        return;
+      }
+      if (liveEntry.eventState && JSON.stringify(liveEntry.eventState) === JSON.stringify(payload.eventState)) {
+        return;
+      }
+      liveRuntimeRef.current[payload.accountId] = {
+        ...liveEntry,
+        eventState: payload.eventState,
+        eventStateTs: now,
+        eventStateServerTs: incomingServerTs || liveEntry.eventStateServerTs || 0
+      };
+      if (!fromBroadcast) postCrossTab('bot-event-status', payload);
+      setAccounts(prev => prev.map(acc => (acc.id === payload.accountId ? { ...acc, eventState: payload.eventState } : acc)));
+      window.dispatchEvent(new CustomEvent('sse:bot-event-status', { detail: payload }));
+    };
+
+    const handleClearLogsEvent = (fromBroadcast = false) => {
+      if (!fromBroadcast) postCrossTab('clear-logs', { timestamp: Date.now() });
+      pendingLogs = [];
+      if (logFlushTimer) {
+        clearTimeout(logFlushTimer);
+        logFlushTimer = null;
+      }
+      setLogs([]);
+      window.dispatchEvent(new CustomEvent('sse:clear-logs'));
+    };
+
+    if (bc) {
+      bc.onmessage = (event) => {
+        const msg = event?.data;
+        if (!msg || msg.channel !== 'avatar_realtime_v1' || msg.senderTabId === tabId) return;
+        if (msg.type === 'theme:change' && (msg.payload === 'dark' || msg.payload === 'light')) {
+          setTheme(msg.payload);
+          return;
+        }
+        if (msg.type === 'auth:logout') {
+          window.dispatchEvent(new CustomEvent('auth:unauthorized'));
+          return;
+        }
+        if (String(msg.userId || '') !== expectedUserId || String(msg.role || '').toUpperCase() !== expectedRole) {
+          return;
+        }
+        if (msg.type === 'log') handleLogEvent(msg.payload, true);
+        else if (msg.type === 'bot-stats') handleBotStatsEvent(msg.payload, true);
+        else if (msg.type === 'bot-account-status') handleAccountStatusEvent(msg.payload, true);
+        else if (msg.type === 'bot-auto-status') handleAutoStatusEvent(msg.payload, true);
+        else if (msg.type === 'bot-event-status') handleEventStatusEvent(msg.payload, true);
+        else if (msg.type === 'bot-status-changed') handleBotStatusChanged(msg.payload, true);
+        else if (msg.type === 'proxy-status-changed') handleProxyStatusChanged(true);
+        else if (msg.type === 'balance-updated') handleBalanceUpdated(msg.payload, true);
+        else if (msg.type === 'clear-logs') handleClearLogsEvent(true);
+      };
+    }
+
+      const handleConnected = () => {
+        if (hasConnectedOnce) {
+          fetchAccounts();
+          if (isAdmin) {
+            fetchLogs();
+            fetchStatus();
+          }
+          window.dispatchEvent(new CustomEvent('sse:reconnected'));
+        }
+        hasConnectedOnce = true;
+      };
+
+      const handleJreProgress = (p) => {
+        if (!p) return;
+        if (window.__setJreProgress) {
+          window.__setJreProgress({ visible: true, percent: p.percent || 0, message: p.message || '' });
+        }
+        if (p.ready) {
+          setTimeout(() => {
+            if (window.__setJreProgress) {
+              window.__setJreProgress(prev => ({ ...prev, visible: false }));
+            }
+            fetchStatus();
+          }, 2000);
+        }
+      };
+
+      const routeRealtimeEvent = (eventType, payload) => {
+        lastSseOwnActivityAt = Date.now();
+        if (eventType !== 'ping' && eventType !== 'connected') {
+          lastLiveDataPushAt = Date.now();
+        }
+        if (eventType === 'connected') handleConnected();
+        else if (eventType === 'log') handleLogEvent(payload, false);
+        else if (eventType === 'bot-status-changed') handleBotStatusChanged(payload, false);
+        else if (eventType === 'proxy-status-changed') handleProxyStatusChanged(false);
+        else if (eventType === 'balance-updated') handleBalanceUpdated(payload, false);
+        else if (eventType === 'bot-stats') handleBotStatsEvent(payload, false);
+        else if (eventType === 'bot-account-status') handleAccountStatusEvent(payload, false);
+        else if (eventType === 'bot-auto-status') handleAutoStatusEvent(payload, false);
+        else if (eventType === 'bot-event-status') handleEventStatusEvent(payload, false);
+        else if (eventType === 'clear-logs') handleClearLogsEvent(false);
+        else if (eventType === 'jre_progress') handleJreProgress(payload);
+      };
+
+      const connectSSE = async () => {
+        if (isCancelled) return;
+        if (sseRef.current) {
+          try { sseRef.current.close(); } catch (e) {}
+          sseRef.current = null;
+        }
+        if (wsRef.current) {
+          try { wsRef.current.close(); } catch (e) {}
+          wsRef.current = null;
+        }
+
+        let ticket = '';
+        try {
+          const ticketRes = window.systemService && window.systemService.issueSseTicket
+            ? await window.systemService.issueSseTicket()
+            : null;
+          ticket = ticketRes?.ticket || ticketRes?.data?.ticket || '';
+        } catch (err) {
+          ticket = '';
+        }
+
+        if (isCancelled) return;
+        if (!ticket) {
+          if (reconnectTimer) clearTimeout(reconnectTimer);
+          reconnectTimer = setTimeout(() => connectRealtime(false), 4000);
+          return;
+        }
+
+        activeTransport = 'sse';
+        const es = new EventSource(`/api/events?ticket=${encodeURIComponent(ticket)}`);
+        sseRef.current = es;
+        lastSseOwnActivityAt = Date.now();
+
+        es.onmessage = (e) => {
+          lastSseOwnActivityAt = Date.now();
+          try {
+            const msg = JSON.parse(e.data);
+            if (msg && msg.type === 'connected') handleConnected();
+          } catch (err) { }
+        };
+
+        es.addEventListener('ping', () => {
+          lastSseOwnActivityAt = Date.now();
+        });
+
+        ['log', 'bot-status-changed', 'proxy-status-changed', 'balance-updated', 'bot-stats', 'bot-account-status', 'bot-auto-status', 'bot-event-status', 'clear-logs', 'jre_progress'].forEach((evName) => {
+          es.addEventListener(evName, (e) => {
+            try {
+              const payload = e.data ? JSON.parse(e.data) : {};
+              routeRealtimeEvent(evName, payload);
+            } catch (err) { }
+          });
+        });
+
+        es.onerror = () => {
+          try { es.close(); } catch (err) {}
+          if (sseRef.current === es) {
+            sseRef.current = null;
+          }
+          if (!isCancelled) {
+            if (reconnectTimer) clearTimeout(reconnectTimer);
+            reconnectTimer = setTimeout(() => connectRealtime(false), 4000);
+          }
+        };
+      };
+
+      const connectRealtime = async (preferSse = false) => {
+        if (isCancelled) return;
+        if (preferSse || typeof window === 'undefined' || typeof window.WebSocket !== 'function') {
+          return connectSSE();
+        }
+
+        if (sseRef.current) {
+          try { sseRef.current.close(); } catch (e) {}
+          sseRef.current = null;
+        }
+        if (wsRef.current) {
+          try { wsRef.current.close(); } catch (e) {}
+          wsRef.current = null;
+        }
+
+        let ticket = '';
+        try {
+          const ticketRes = window.systemService && window.systemService.issueSseTicket
+            ? await window.systemService.issueSseTicket()
+            : null;
+          ticket = ticketRes?.ticket || ticketRes?.data?.ticket || '';
+        } catch (err) {
+          ticket = '';
+        }
+
+        if (isCancelled) return;
+        if (!ticket) {
+          if (reconnectTimer) clearTimeout(reconnectTimer);
+          reconnectTimer = setTimeout(() => connectRealtime(false), 4000);
+          return;
+        }
+
+        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsUrl = `${wsProto}//${window.location.host}/api/ws?ticket=${encodeURIComponent(ticket)}`;
+        let wsOpened = false;
+        let wsConnectTimeout = null;
+
+        try {
+          const ws = new window.WebSocket(wsUrl);
+          wsRef.current = ws;
+          lastSseOwnActivityAt = Date.now();
+
+          wsConnectTimeout = setTimeout(() => {
+            if (!wsOpened && !isCancelled) {
+              try { ws.close(); } catch (e) {}
+            }
+          }, 3500);
+
+          ws.onopen = () => {
+            wsOpened = true;
+            activeTransport = 'ws';
+            lastSseOwnActivityAt = Date.now();
+            if (wsConnectTimeout) clearTimeout(wsConnectTimeout);
+          };
+
+          ws.onmessage = (e) => {
+            try {
+              const frame = JSON.parse(e.data);
+              if (frame && frame.event) {
+                routeRealtimeEvent(frame.event, frame.data);
+              }
+            } catch (err) {}
+          };
+
+          ws.onerror = () => {
+            if (wsConnectTimeout) clearTimeout(wsConnectTimeout);
+          };
+
+          ws.onclose = () => {
+            if (wsConnectTimeout) clearTimeout(wsConnectTimeout);
+            if (wsRef.current === ws) {
+              wsRef.current = null;
+            }
+            if (isCancelled) return;
+            if (!wsOpened) {
+              activeTransport = 'sse';
+              connectSSE();
+            } else {
+              activeTransport = 'none';
+              if (reconnectTimer) clearTimeout(reconnectTimer);
+              reconnectTimer = setTimeout(() => connectRealtime(false), 3000);
+            }
+          };
+        } catch (wsErr) {
+          if (wsConnectTimeout) clearTimeout(wsConnectTimeout);
+          connectSSE();
+        }
+      };
+
+      connectRealtime(false);
+
+      const startupCatchupTimer = setTimeout(() => {
+        if (!isCancelled && !hasConnectedOnce && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
+          fetchAccounts();
+        }
+      }, 5000);
+
+      const adaptiveSyncInterval = setInterval(() => {
+        if (isCancelled) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        if (activeTransport !== 'ws' && (Date.now() - lastLiveDataPushAt > 6000)) {
+          fetchAccounts();
+        }
+      }, 3000);
+
+      const sseWatchdogInterval = setInterval(() => {
+        if (isCancelled) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        const staleLimitMs = activeTransport === 'ws' ? 35000 : (hasConnectedOnce ? 75000 : 120000);
+        if (Date.now() - lastSseOwnActivityAt > staleLimitMs) {
+          if (wsRef.current) {
+            try { wsRef.current.close(); } catch (e) {}
+            wsRef.current = null;
+          }
+          if (sseRef.current) {
+            try { sseRef.current.close(); } catch (e) {}
+            sseRef.current = null;
+          }
+          lastSseOwnActivityAt = Date.now();
+          connectRealtime(false);
+          fetchAccounts();
+        }
+      }, 10000);
 
     // Chỉ đồng bộ dự phòng 60s/lần khi tab đang hiển thị (đã có SSE thời gian thực)
     const syncInterval = setInterval(() => {
@@ -493,10 +961,24 @@ window.AppProvider = function AppProvider({ children }) {
 
     return () => {
       isCancelled = true;
+      window.__appSseActive = false;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (botStatusTimer) clearTimeout(botStatusTimer);
       if (logFlushTimer) clearTimeout(logFlushTimer);
+      clearTimeout(startupCatchupTimer);
+      clearInterval(adaptiveSyncInterval);
+      clearInterval(sseWatchdogInterval);
       pendingLogs = [];
+      if (bc) {
+        try { bc.close(); } catch (e) {}
+        if (broadcastChannelRef.current === bc) {
+          broadcastChannelRef.current = null;
+        }
+      }
+      if (wsRef.current) {
+        try { wsRef.current.close(); } catch (e) {}
+        wsRef.current = null;
+      }
       if (sseRef.current) {
         try { sseRef.current.close(); } catch (e) {}
         sseRef.current = null;
@@ -511,21 +993,10 @@ window.AppProvider = function AppProvider({ children }) {
     if (autoScroll && terminalRef.current) {
       terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
     }
-  }, [logs, autoScroll]);
+  }, [logs, autoScroll, isAuthLoading]);
 
-  // Uptime Tick
+  // Uptime Tick (kept as constant 0 to avoid 1s full-tree re-renders)
   const isAnyRunning = Boolean(status?.bot?.runningCount > 0 || status?.bot?.running);
-  useEffect(() => {
-    let interval = null;
-    if (isAnyRunning) {
-      interval = setInterval(() => setUptime(u => u + 1), 1000);
-    } else {
-      setUptime(0);
-    }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [isAnyRunning]);
 
   // Computations
   const activeFile = useMemo(() => {
@@ -533,8 +1004,9 @@ window.AppProvider = function AppProvider({ children }) {
   }, [files, activeFileId]);
 
   const fileAccounts = useMemo(() => {
-    return accounts.filter(a => (a.fileId || 'file_1') === activeFileId);
-  }, [accounts, activeFileId]);
+    const effectiveFileId = activeFileId || activeFile?.id || 'file_1';
+    return accounts.filter(a => (a.fileId || 'file_1') === effectiveFileId);
+  }, [accounts, activeFileId, activeFile]);
 
   const filteredLogs = useMemo(() => {
     if (!logFilter || logFilter === 'all') return logs;
@@ -553,6 +1025,7 @@ window.AppProvider = function AppProvider({ children }) {
 
   // Actions
   const handleStartAccount = async (id) => {
+    delete liveRuntimeRef.current[id];
     try {
       const data = await window.ApiClient.startAccount(id);
       if (!data.success && window.showAlert) window.showAlert(data.message || 'Lỗi khởi chạy nick', 'Lỗi Khởi Chạy', 'error');
@@ -571,6 +1044,7 @@ window.AppProvider = function AppProvider({ children }) {
     window.showConfirm(`Dừng treo tài khoản [${username}]?`, async () => {
       try {
         const data = await window.ApiClient.stopAccount(id);
+        delete liveRuntimeRef.current[id];
         if (!data.success && window.showAlert) window.showAlert(data.message || 'Lỗi dừng nick', 'Lỗi', 'error');
         fetchAccounts();
         fetchStatus();
@@ -835,6 +1309,7 @@ window.AppProvider = function AppProvider({ children }) {
   };
 
   const handleSwitchFile = (id) => {
+    if (!id || id === activeFileId) return;
     setActiveFileId(id);
     window.ApiClient.switchFile(id).catch(() => { });
   };

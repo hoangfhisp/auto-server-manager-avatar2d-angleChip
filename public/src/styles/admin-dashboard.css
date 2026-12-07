@@ -1600,8 +1600,13 @@
 }
 
 .admin-page-btn {
-  min-width: 32px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
+  line-height: 1;
 }
 
 .admin-page-ellipsis {
@@ -1983,8 +1988,9 @@
     width: auto;
     white-space: nowrap;
     flex: 0 0 auto;
-    min-height: 40px;
-    padding: 8px 12px;
+    min-height: 36px;
+    padding: 7px 12px;
+    font-size: 0.82rem;
   }
 
   .admin-mobile-chips {
@@ -2001,13 +2007,13 @@
     align-items: center;
     gap: 6px;
     flex: 0 0 auto;
-    min-height: 38px;
-    padding: 7px 12px;
+    min-height: 34px;
+    padding: 6px 12px;
     border-radius: 999px;
     border: 1px solid var(--glass-border);
     background: var(--bg-surface);
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: 0.78rem;
     font-weight: 500;
     white-space: nowrap;
   }
@@ -2025,17 +2031,32 @@
 
   .admin-pagination-meta {
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .admin-pagination-controls {
+    flex-wrap: nowrap;
     justify-content: center;
+    gap: 5px;
+    overflow-x: auto;
+    max-width: 100%;
   }
 
-  .admin-page-btn,
-  .admin-mobile-card-actions .btn,
-  .admin-mobile-chip,
-  .admin-left-nav-btn {
-    min-height: 44px;
+  .admin-page-btn {
+    min-width: 34px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0 8px;
+    font-size: 0.82rem;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
+  .admin-mobile-card-actions .btn {
+    min-height: 34px;
+    padding: 6px 12px;
+    font-size: 0.78rem;
   }
 
   .admin-mobile-card,
@@ -2110,7 +2131,7 @@
 
   .admin-modal-footer .btn {
     flex: 1 1 auto;
-    min-height: 40px;
+    min-height: 36px;
     justify-content: center;
   }
 

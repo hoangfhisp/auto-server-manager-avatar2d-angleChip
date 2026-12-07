@@ -1,7 +1,16 @@
 (() => {
   const { formatNumber } = window.formatters;
 
-  function buildPageNumbers(currentPage, totalPages) {
+  function buildPageNumbers(currentPage, totalPages, isCompact = false) {
+    if (isCompact && totalPages > 5) {
+      if (currentPage <= 2) {
+        return [1, 2, 'ellipsis-right', totalPages];
+      }
+      if (currentPage >= totalPages - 1) {
+        return [1, 'ellipsis-left', totalPages - 1, totalPages];
+      }
+      return [1, 'ellipsis-left', currentPage, 'ellipsis-right', totalPages];
+    }
     if (totalPages <= 7) {
       return Array.from({ length: totalPages }, (_, i) => i + 1);
     }
@@ -24,10 +33,21 @@
     onPageChange,
     onLimitChange
   }) {
+    const [isCompactMobile, setIsCompactMobile] = React.useState(() =>
+      typeof window !== 'undefined' ? window.innerWidth <= 640 : false
+    );
+
+    React.useEffect(() => {
+      if (typeof window === 'undefined') return undefined;
+      const onResize = () => setIsCompactMobile(window.innerWidth <= 640);
+      window.addEventListener('resize', onResize);
+      return () => window.removeEventListener('resize', onResize);
+    }, []);
+
     const safeLimit = Math.max(1, Number(limit) || 20);
     const totalPages = Math.max(1, Math.ceil((Number(total) || 0) / safeLimit));
     const currentPage = Math.min(totalPages, Math.max(1, Number(page) || 1));
-    const pageItems = buildPageNumbers(currentPage, totalPages);
+    const pageItems = buildPageNumbers(currentPage, totalPages, isCompactMobile);
 
     return (
       <div className="admin-pagination">

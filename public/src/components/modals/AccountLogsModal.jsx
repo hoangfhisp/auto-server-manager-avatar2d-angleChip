@@ -13,6 +13,12 @@ window.AccountLogsModal = function AccountLogsModal({ account, onClose, isAdmin 
   const [eventState, setEventState] = React.useState(account.eventState || null);
   const logContainerRef = React.useRef(null);
 
+  React.useEffect(() => {
+    if (account?.eventState) {
+      setEventState(account.eventState);
+    }
+  }, [account?.eventState]);
+
   const currentUser = window.authService?.getCurrentUser ? window.authService.getCurrentUser() : null;
   const isActualAdmin = isAdmin !== undefined
     ? Boolean(isAdmin)
@@ -44,80 +50,188 @@ window.AccountLogsModal = function AccountLogsModal({ account, onClose, isAdmin 
     return false;
   };
 
+  const accountId = account?.id || null;
+  const accountUsername = account?.username || '';
+
+  const appendAccountLogs = React.useCallback((existing = [], incoming = []) => {
+    const merged = Array.isArray(existing) ? [...existing] : [];
+    const seen = new Set(
+      merged.slice(-80).map(l => `${l.timestamp || ''}|${l.accountId || ''}|${l.username || ''}|${l.text || ''}`)
+    );
+    for (const l of (Array.isArray(incoming) ? incoming : [])) {
+      if (!l) continue;
+      const key = `${l.timestamp || ''}|${l.accountId || ''}|${l.username || ''}|${l.text || ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(l);
+    }
+    return merged.slice(-300);
+  }, []);
+
+  const mergeFetchedAccountLogs = React.useCallback((fetched = [], existing = [], fetchStartedAt = 0) => {
+    const base = Array.isArray(fetched) ? [...fetched] : [];
+    const seen = new Set(
+      base.map(l => `${l.timestamp || ''}|${l.accountId || ''}|${l.username || ''}|${l.text || ''}`)
+    );
+    for (const l of (Array.isArray(existing) ? existing : [])) {
+      if (!l || typeof l._sseReceivedAt !== 'number' || l._sseReceivedAt < (fetchStartedAt - 1000)) {
+        continue;
+      }
+      const key = `${l.timestamp || ''}|${l.accountId || ''}|${l.username || ''}|${l.text || ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      base.push(l);
+    }
+    return base.slice(-300);
+  }, []);
+
   const fetchLogs = React.useCallback(async () => {
-    if (!account || !account.id) return;
+    if (!accountId) return;
+    const fetchStartedAt = Date.now();
     try {
       let res = null;
       if (window.accountService && window.accountService.getAccountLogs) {
-        res = await window.accountService.getAccountLogs(account.id);
+        res = await window.accountService.getAccountLogs(accountId);
       } else if (window.ApiClient && window.ApiClient.getAccountLogs) {
-        res = await window.ApiClient.getAccountLogs(account.id);
+        res = await window.ApiClient.getAccountLogs(accountId);
       }
       if (res && res.success) {
-        setLogs(res.logs || []);
+        setLogs(prev => mergeFetchedAccountLogs(res.logs || [], prev, fetchStartedAt));
       }
     } catch (err) {
       console.error('Lỗi tải nhật ký bot:', err);
     } finally {
       setIsLoading(false);
     }
-  }, [account]);
+  }, [accountId, mergeFetchedAccountLogs]);
 
   // 1. Initial fetch from API once
   React.useEffect(() => {
     fetchLogs();
   }, [fetchLogs]);
 
-  // 2. Realtime SSE listener for new live logs
+  // 2. Realtime SSE listener for new live logs (reuses AppContext shared SSE; falls back to standalone EventSource only if needed)
   React.useEffect(() => {
-    if (!account || !account.id) return;
+    if (!accountId) return;
 
+    const appendIfMatches = (newLog) => {
+      if (!newLog) return;
+      const matchesAccount =
+        (newLog.accountId && String(newLog.accountId) === String(accountId)) ||
+        (accountUsername && (newLog.username === accountUsername || newLog.text?.includes(`[${accountUsername}]`)));
+      if (matchesAccount) {
+        setLogs(prev => appendAccountLogs(prev, [newLog]));
+      }
+    };
+
+    const onSharedLog = (e) => appendIfMatches(e?.detail);
+    const onSharedEventStatus = (e) => {
+      const data = e?.detail;
+      if (data && String(data.accountId) === String(accountId) && data.eventState) {
+        setEventState(data.eventState);
+      }
+    };
+    const onSharedReconnected = () => fetchLogs();
+    const onSharedClearLogs = () => setLogs([]);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') fetchLogs();
+    };
+
+    window.addEventListener('sse:log', onSharedLog);
+    window.addEventListener('sse:bot-event-status', onSharedEventStatus);
+    window.addEventListener('sse:reconnected', onSharedReconnected);
+    window.addEventListener('sse:clear-logs', onSharedClearLogs);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    let isCancelled = false;
     let es = null;
-    try {
-      es = new EventSource('/api/events');
-      es.addEventListener('log', (e) => {
-        try {
-          const newLog = JSON.parse(e.data);
-          if (!newLog) return;
-          const matchesAccount =
-            (newLog.accountId && String(newLog.accountId) === String(account.id)) ||
-            (account.username && (newLog.username === account.username || newLog.text?.includes(`[${account.username}]`)));
+    let reconnectTimer = null;
 
-          if (matchesAccount) {
-            setLogs(prev => {
-              const last = prev[prev.length - 1];
-              if (last && last.timestamp === newLog.timestamp && last.text === newLog.text) {
-                return prev;
-              }
-              return [...prev.slice(-299), newLog];
-            });
-          }
-        } catch (err) { }
-      });
+    const connectSSE = async () => {
+      if (isCancelled || window.__appSseActive) return;
+      if (es) {
+        try { es.close(); } catch (e) {}
+        es = null;
+      }
 
-      es.addEventListener('bot-event-status', (e) => {
-        try {
-          const data = JSON.parse(e.data);
-          if (data && String(data.accountId) === String(account.id) && data.eventState) {
-            setEventState(data.eventState);
+      let ticket = '';
+      try {
+        const ticketRes = window.systemService && window.systemService.issueSseTicket
+          ? await window.systemService.issueSseTicket()
+          : null;
+        ticket = ticketRes?.ticket || ticketRes?.data?.ticket || '';
+      } catch (err) {
+        ticket = '';
+      }
+
+      if (isCancelled || window.__appSseActive) return;
+      if (!ticket) {
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(connectSSE, 4000);
+        return;
+      }
+
+      try {
+        es = new EventSource(`/api/events?ticket=${encodeURIComponent(ticket)}`);
+        es.addEventListener('log', (e) => {
+          try {
+            const parsed = JSON.parse(e.data);
+            if (parsed) parsed._sseReceivedAt = Date.now();
+            appendIfMatches(parsed);
+          } catch (err) { }
+        });
+
+        es.addEventListener('bot-event-status', (e) => {
+          try {
+            const data = JSON.parse(e.data);
+            if (data && String(data.accountId) === String(accountId) && data.eventState) {
+              setEventState(data.eventState);
+            }
+          } catch (err) { }
+        });
+
+        es.onerror = () => {
+          try { if (es) es.close(); } catch (err) {}
+          es = null;
+          if (!isCancelled && !window.__appSseActive) {
+            if (reconnectTimer) clearTimeout(reconnectTimer);
+            reconnectTimer = setTimeout(connectSSE, 4000);
           }
-        } catch (err) { }
-      });
-    } catch (err) {
-      console.warn('SSE EventSource failed to connect:', err);
+        };
+      } catch (err) {
+        console.warn('SSE EventSource failed to connect:', err);
+      }
+    };
+
+    if (!window.__appSseActive) {
+      connectSSE();
     }
 
     return () => {
-      if (es) es.close();
+      isCancelled = true;
+      window.removeEventListener('sse:log', onSharedLog);
+      window.removeEventListener('sse:bot-event-status', onSharedEventStatus);
+      window.removeEventListener('sse:reconnected', onSharedReconnected);
+      window.removeEventListener('sse:clear-logs', onSharedClearLogs);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (es) {
+        try { es.close(); } catch (e) {}
+      }
     };
-  }, [account]);
+  }, [accountId, accountUsername, fetchLogs, appendAccountLogs]);
 
   // 3. Auto scroll to bottom when enabled
   React.useEffect(() => {
     if (autoScroll && logContainerRef.current) {
-      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
+      const raf = requestAnimationFrame(() => {
+        if (logContainerRef.current) {
+          logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
+        }
+      });
+      return () => cancelAnimationFrame(raf);
     }
-  }, [logs, autoScroll]);
+  }, [logs, autoScroll, isLoading, filter]);
 
   // Close on ESC
   React.useEffect(() => {

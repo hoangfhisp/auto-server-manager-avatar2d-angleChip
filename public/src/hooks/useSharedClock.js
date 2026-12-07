@@ -8,7 +8,18 @@
   let timerId = null;
   let visibilityBound = false;
 
-  function tick() {
+  function scheduleNext(intervalMs) {
+    if (timerId || subscribers.size === 0) return;
+    const delay = intervalMs === 1000
+      ? Math.max(50, 1000 - (Date.now() % 1000) + 15)
+      : intervalMs;
+    timerId = setTimeout(() => {
+      timerId = null;
+      tick(intervalMs);
+    }, delay);
+  }
+
+  function tick(intervalMs = 1000) {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
       return;
     }
@@ -16,18 +27,23 @@
     subscribers.forEach((notify) => {
       try { notify(sharedNow); } catch (_) {}
     });
+    scheduleNext(intervalMs);
   }
 
   function handleVisibilityChange() {
     if (typeof document !== 'undefined' && document.visibilityState === 'visible' && subscribers.size > 0) {
-      tick();
+      if (timerId) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      tick(1000);
     }
   }
 
   function ensureStarted(intervalMs) {
     if (!timerId && subscribers.size > 0) {
       sharedNow = Date.now();
-      timerId = setInterval(tick, intervalMs);
+      scheduleNext(intervalMs);
     }
     if (!visibilityBound && typeof document !== 'undefined') {
       visibilityBound = true;
@@ -37,7 +53,7 @@
 
   function maybeStop() {
     if (subscribers.size === 0 && timerId) {
-      clearInterval(timerId);
+      clearTimeout(timerId);
       timerId = null;
     }
   }

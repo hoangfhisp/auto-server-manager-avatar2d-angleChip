@@ -29,7 +29,7 @@ window.UserNavbar = function UserNavbar({
           </div>
           <div className="brand-text">
             <h1 className="user-brand-title">AVATAR2D</h1>
-            <span className="badge-cpanel user-brand-badge">Portal Khách Hàng</span>
+            <span className="badge-cpanel user-brand-badge">© 2026 AVATAR2D AUTO • All rights reserved.</span>
           </div>
         </div>
 

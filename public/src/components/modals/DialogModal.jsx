@@ -7,7 +7,18 @@ window.DialogModal = function DialogModal({
   dialog,
   onClose
 }) {
-  if (!dialog || !dialog.open) return null;
+  const mouseDownOnOverlayRef = React.useRef(false);
+  const isOpen = Boolean(dialog && dialog.open);
+
+  React.useEffect(() => {
+    if (isOpen && window.__modalScrollLock) {
+      window.__modalScrollLock.lock();
+      return () => window.__modalScrollLock.unlock();
+    }
+    return undefined;
+  }, [isOpen]);
+
+  if (!isOpen) return null;
 
   const mode = dialog.mode || 'alert';
   const type = dialog.type || (mode === 'confirm' ? 'warning' : 'info');
@@ -61,8 +72,6 @@ window.DialogModal = function DialogModal({
       try { fn(); } catch (e) {}
     }
   };
-
-  const mouseDownOnOverlayRef = React.useRef(false);
 
   const dialogContent = (
     <div

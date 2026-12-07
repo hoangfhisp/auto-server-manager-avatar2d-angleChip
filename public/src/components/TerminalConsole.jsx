@@ -2,7 +2,7 @@
  * TerminalConsole Component (Presentation Layer)
  * Porsche & Apple Precision Terminal Window with Unified Theme & Vector Icons
  */
-window.TerminalConsole = function TerminalConsole({
+window.TerminalConsole = React.memo(function TerminalConsole({
   logs = [],
   accounts = [],
   logFilter,
@@ -117,6 +117,17 @@ window.TerminalConsole = function TerminalConsole({
   };
 
   const [isScrolledUp, setIsScrolledUp] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!autoScroll || !terminalRef?.current) return;
+    const raf = requestAnimationFrame(() => {
+      if (terminalRef.current) {
+        terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
+        setIsScrolledUp(false);
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [logs.length, autoScroll, logFilter, terminalRef]);
 
   const handleScroll = (e) => {
     const el = e.target;
@@ -286,4 +297,15 @@ window.TerminalConsole = function TerminalConsole({
       </div>
     </section>
   );
-};
+}, (prev, next) =>
+  prev.logs === next.logs &&
+  prev.logFilter === next.logFilter &&
+  prev.autoScroll === next.autoScroll &&
+  prev.isAnyRunning === next.isAnyRunning &&
+  (prev.accounts?.length || 0) === (next.accounts?.length || 0) &&
+  prev.onStartAllFile === next.onStartAllFile &&
+  prev.onStopAll === next.onStopAll &&
+  prev.onRestartAll === next.onRestartAll &&
+  prev.onClearLogs === next.onClearLogs &&
+  prev.onDownloadLogs === next.onDownloadLogs
+);

@@ -4,7 +4,7 @@
  */
 const { formatNumber, formatDateTime } = window.formatters;
 
-window.AccountCard = function AccountCard({
+window.AccountCard = React.memo(function AccountCard({
   account,
   proxies = [],
   files = [],
@@ -212,6 +212,7 @@ window.AccountCard = function AccountCard({
         stats={stats}
         autoState={autoState}
         isRunning={isRunning}
+        accountState={accountState}
       />
 
       {/* 3. Action Bar (Start/Stop, Auto, Setup, Options) */}
@@ -234,4 +235,18 @@ window.AccountCard = function AccountCard({
       />
     </div>
   );
-};
+}, (prev, next) =>
+  prev.account === next.account &&
+  prev.proxies === next.proxies &&
+  prev.files === next.files &&
+  prev.activeFile === next.activeFile &&
+  prev.onStartAccount === next.onStartAccount &&
+  prev.onStopAccount === next.onStopAccount &&
+  prev.onOpenEditAccount === next.onOpenEditAccount &&
+  prev.onDeleteAccount === next.onDeleteAccount &&
+  prev.onOpenSetup === next.onOpenSetup &&
+  prev.onTriggerAuto === next.onTriggerAuto &&
+  prev.onInspectRms === next.onInspectRms &&
+  prev.onOpenLogs === next.onOpenLogs &&
+  prev.onRenewAccount === next.onRenewAccount
+);

@@ -4,7 +4,33 @@
  */
 const { formatNumber } = window.formatters;
 
-window.AccountStats = function AccountStats({ account, stats, autoState, isRunning }) {
+const DEADBAND_MS = 2500;
+
+function parseCountdownToMs(rawValue) {
+  if (typeof rawValue !== 'string') return null;
+  const match = rawValue.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!match) return null;
+  const hasHours = match[3] !== undefined;
+  const totalSeconds = hasHours
+    ? (parseInt(match[1], 10) * 3600) + (parseInt(match[2], 10) * 60) + parseInt(match[3], 10)
+    : (parseInt(match[1], 10) * 60) + parseInt(match[2], 10);
+  return totalSeconds * 1000;
+}
+
+function formatCountdownSeconds(totalSeconds, forceHours = false) {
+  const safeSec = Math.max(0, Math.floor(totalSeconds));
+  if (forceHours || safeSec >= 3600) {
+    const h = Math.floor(safeSec / 3600);
+    const m = Math.floor((safeSec % 3600) / 60);
+    const s = safeSec % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  const m = Math.floor(safeSec / 60);
+  const s = safeSec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+window.AccountStats = function AccountStats({ account, stats, autoState, isRunning, accountState = null }) {
   const coins = stats.coins !== undefined && stats.coins !== null ? stats.coins : 0;
   const targetCoins = (stats.targetCoins !== undefined && stats.targetCoins !== null)
     ? stats.targetCoins
@@ -16,7 +42,12 @@ window.AccountStats = function AccountStats({ account, stats, autoState, isRunni
     ? 'Vĩnh viễn'
     : (stats.expiresAt && stats.expiresAt !== '' && stats.expiresAt !== '--' ? stats.expiresAt : (account.upDays > 0 ? `${account.upDays} ngày` : 'Vĩnh viễn'));
 
-  const isAutoRunning = Boolean(autoState.isRunning || (stats.isAutoRunning && stats.autoType));
+  const isAccountOnline = Boolean(isRunning && (!accountState || accountState.state === 'online'));
+  const isAutoRunning = Boolean(
+    isAccountOnline &&
+    autoState.status !== 'pending' &&
+    (autoState.isRunning || (stats.isAutoRunning && stats.autoType))
+  );
   const activeAutoType = autoState.autoType || stats.autoType || null;
   const subTask = autoState.subTask || null;
 
@@ -24,6 +55,74 @@ window.AccountStats = function AccountStats({ account, stats, autoState, isRunni
   const isDiamondRunning = isAutoRunning && (activeAutoType === 'diamond' || activeAutoType === 'kc');
   const isFishRunning = isAutoRunning && (activeAutoType === 'fish' || activeAutoType === 'cau_ca');
   const isSellOreRunning = isAutoRunning && (activeAutoType === 'sell_ore' || activeAutoType === 'banda' || activeAutoType === 'stone' || subTask === 'sell_ore' || subTask === 'banda');
+
+  const rawFarmingCountdown = stats.farmingCountdown || stats.farmingTime || '--:--';
+  const rawSellOreTime = stats.sellOreTime || '--:--';
+  const timerPattern = /^\d{1,2}:\d{2}(?::\d{2})?$/;
+  const hasLiveCountdown = Boolean(
+    isRunning &&
+    (
+      ((isFarmRunning || isFishRunning || isDiamondRunning) && timerPattern.test(String(rawFarmingCountdown).trim())) ||
+      (isSellOreRunning && timerPattern.test(String(rawSellOreTime).trim()))
+    )
+  );
+  const clockNow = window.useSharedClock ? window.useSharedClock(hasLiveCountdown, 1000) : Date.now();
+  const targetRef = React.useRef({
+    farm: { targetMs: null, hasHours: false },
+    sellOre: { targetMs: null, hasHours: false }
+  });
+
+  const resolveSmoothCountdown = (fieldKey, rawValue, remainingMsField, receivedAt, nowMs) => {
+    const entry = targetRef.current[fieldKey];
+    if (!isRunning || typeof rawValue !== 'string') {
+      entry.targetMs = null;
+      entry.hasHours = false;
+      return rawValue;
+    }
+    const trimmed = rawValue.trim();
+    if (!timerPattern.test(trimmed)) {
+      entry.targetMs = null;
+      entry.hasHours = false;
+      return rawValue;
+    }
+
+    const hasHours = trimmed.split(':').length === 3;
+    const effectiveRemainingMs = (typeof remainingMsField === 'number' && remainingMsField >= 0)
+      ? remainingMsField
+      : parseCountdownToMs(trimmed);
+
+    if (effectiveRemainingMs === null) {
+      entry.targetMs = null;
+      entry.hasHours = false;
+      return rawValue;
+    }
+
+    const anchorTs = typeof receivedAt === 'number' ? receivedAt : nowMs;
+    const candidateTargetMs = anchorTs + effectiveRemainingMs;
+
+    if (entry.targetMs === null || Math.abs(candidateTargetMs - entry.targetMs) > DEADBAND_MS) {
+      entry.targetMs = candidateTargetMs;
+    }
+    entry.hasHours = hasHours || ((entry.targetMs - nowMs) >= 3600000);
+
+    const remainingSec = Math.max(0, Math.ceil((entry.targetMs - nowMs) / 1000));
+    return formatCountdownSeconds(remainingSec, entry.hasHours);
+  };
+
+  const displayFarmingCountdown = resolveSmoothCountdown(
+    'farm',
+    rawFarmingCountdown,
+    stats.farmingRemainingMs,
+    stats._receivedAt,
+    clockNow
+  );
+  const displaySellOreTime = resolveSmoothCountdown(
+    'sellOre',
+    rawSellOreTime,
+    stats.sellOreRemainingMs,
+    stats._receivedAt,
+    clockNow
+  );
 
   return (
     <div className="acc-stats-matrix">
@@ -84,7 +183,7 @@ window.AccountStats = function AccountStats({ account, stats, autoState, isRunni
             <window.Icon name="sprout" size={13} /> Auto Farm: {stats.farmingStatus || stats.currentAction || 'Đang chăm sóc'}
           </span>
           <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
-            Chờ thu hoạch: {stats.farmingCountdown || stats.farmingTime || '--:--'}
+            Chờ thu hoạch: {displayFarmingCountdown}
           </span>
         </div>
       )}
@@ -95,7 +194,7 @@ window.AccountStats = function AccountStats({ account, stats, autoState, isRunni
             <window.Icon name="fish" size={13} /> {stats.fishCaught || 0} cá ({stats.sharkCaught || 0} mập)
           </span>
           <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-            Farm: {stats.farmingCountdown || stats.farmingTime || '--:--'}
+            Farm: {displayFarmingCountdown}
           </span>
         </div>
       )}
@@ -106,7 +205,7 @@ window.AccountStats = function AccountStats({ account, stats, autoState, isRunni
             <window.Icon name="gem" size={13} /> KCX: {stats.kcx || '+0'} • NHB: {stats.nhb || '+0'}
           </span>
           <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-            Farm: {stats.farmingCountdown || stats.farmingTime || '--:--'}
+            Farm: {displayFarmingCountdown}
           </span>
         </div>
       )}
@@ -117,7 +216,7 @@ window.AccountStats = function AccountStats({ account, stats, autoState, isRunni
             <window.Icon name="rock" size={13} /> Auto Bán Đá: Khu {stats.currentZone || 0}
           </span>
           <span style={{ fontSize: '0.72rem', color: 'var(--apple-orange)', fontWeight: 600, background: 'rgba(255, 159, 10, 0.12)', padding: '2px 6px', borderRadius: '0' }}>
-            Chờ bán: {stats.sellOreTime || '--:--'}
+            Chờ bán: {displaySellOreTime}
           </span>
         </div>
       )}
