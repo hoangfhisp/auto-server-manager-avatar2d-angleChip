@@ -507,13 +507,65 @@ class MultiBotManager extends EventEmitter {
     };
   }
 
-  detachAndStopLocalProcessesForRestart() {
-    for (const [accId, botProcess] of this.runningBots.entries()) {
+  async detachAndStopLocalProcessesForRestart(timeoutMs = 2000) {
+    const entries = Array.from(this.runningBots.entries()).map(([accId, botProcess]) => ({
+      accId,
+      botProcess,
+      pid: botProcess?.child?.pid || null,
+      child: botProcess?.child || null
+    }));
+
+    for (const entry of entries) {
       try {
-        botProcess.stop(true);
+        entry.botProcess.stop(true);
       } catch (e) {}
-      this.processRegistry.unregister(accId);
     }
+
+    const waitForPidExit = (pid, child, maxWaitMs) => {
+      if (!pid || !ProcessRegistry.isPidAlive(pid)) {
+        return Promise.resolve(true);
+      }
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (exited) => {
+          if (settled) return;
+          settled = true;
+          clearInterval(pollTimer);
+          clearTimeout(deadlineTimer);
+          if (child && typeof child.removeListener === 'function') {
+            child.removeListener('exit', onExit);
+            child.removeListener('close', onExit);
+          }
+          resolve(exited);
+        };
+        const onExit = () => finish(true);
+        if (child && typeof child.once === 'function') {
+          child.once('exit', onExit);
+          child.once('close', onExit);
+        }
+        const pollTimer = setInterval(() => {
+          if (!ProcessRegistry.isPidAlive(pid)) {
+            finish(true);
+          }
+        }, 100);
+        const deadlineTimer = setTimeout(() => {
+          finish(!ProcessRegistry.isPidAlive(pid));
+        }, maxWaitMs);
+      });
+    };
+
+    await Promise.all(entries.map((entry) => waitForPidExit(entry.pid, entry.child, timeoutMs)));
+
+    for (const entry of entries) {
+      if (entry.pid && ProcessRegistry.isPidAlive(entry.pid)) {
+        ProcessRegistry.killPid(entry.pid, true);
+        await waitForPidExit(entry.pid, entry.child, 200);
+      }
+      if (!entry.pid || !ProcessRegistry.isPidAlive(entry.pid)) {
+        this.processRegistry.unregister(entry.accId);
+      }
+    }
+
     this.runningBots.clear();
   }
 }

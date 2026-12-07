@@ -483,10 +483,12 @@ window.AppProvider = function AppProvider({ children }) {
     };
 
     const STATS_COMPARE_KEYS = [
-      'coins', 'gold', 'lockedGold', 'earnedCoins', 'collectedHearts',
-      'kcx', 'nhb', 'fishCaught', 'sharkCaught', 'farmingCountdown',
-      'farmingTime', 'sellOreTime', 'currentZone', 'isAutoRunning',
-      'autoType', 'farmingStatus', 'currentAction'
+      'coins', 'gold', 'lockedGold', 'targetCoins', 'earnedCoins', 'collectedHearts',
+      'kcx', 'nhb', 'fishCaught', 'sharkCaught', 'fishKcx', 'farmingCountdown',
+      'farmingTime', 'sellOreTime', 'farmingRemainingMs', 'sellOreRemainingMs',
+      'currentZone', 'isAutoRunning', 'autoType', 'farmingStatus', 'currentAction',
+      'startedAt', 'expiresAt', 'isTargetReached', 'targetReachedReason',
+      'isFishMod', 'modType', 'avatarUrl'
     ];
 
     const handleLogEvent = (log, fromBroadcast = false) => {
@@ -573,14 +575,15 @@ window.AppProvider = function AppProvider({ children }) {
         : (prevLiveStats?._receivedAt || payload.stats._receivedAt || now);
 
       const incomingStats = { ...payload.stats, _receivedAt: receivedAt };
+      const mergedStats = { ...(prevLiveStats || {}), ...incomingStats };
       const isDuplicate = Boolean(
         prevLiveStats &&
-        STATS_COMPARE_KEYS.every((k) => prevLiveStats[k] === incomingStats[k])
+        STATS_COMPARE_KEYS.every((k) => prevLiveStats[k] === mergedStats[k])
       );
 
       liveRuntimeRef.current[payload.accountId] = {
         ...liveEntry,
-        stats: { ...(prevLiveStats || {}), ...incomingStats },
+        stats: mergedStats,
         statsTs: now,
         statsServerTs: incomingServerTs || liveEntry.statsServerTs || 0
       };

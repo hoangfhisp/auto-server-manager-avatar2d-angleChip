@@ -490,4 +490,53 @@ describe('Core Hardening & Reliability Tests', () => {
     });
   });
 
+  describe('PR28-FIXES: Shutdown child wait/kill & AppContext avatarUrl deduplication', () => {
+    it('MultiBotManager.detachAndStopLocalProcessesForRestart waits/force-kills stubborn PIDs before unregistering', async () => {
+      const MultiBotManager = require('../src/application/services/MultiBotManager');
+      const ProcessRegistry = require('../src/infrastructure/process/ProcessRegistry');
+      const mgr = new MultiBotManager(null, null, null, null, { getIpcBus: () => ({ on: () => {} }) });
+
+      const unregistered = [];
+      const killed = [];
+      mgr.processRegistry = {
+        unregister: (id) => unregistered.push(id),
+        getActiveBots: () => ({})
+      };
+
+      let stubbornAlive = true;
+      const origIsAlive = ProcessRegistry.isPidAlive;
+      const origKill = ProcessRegistry.killPid;
+      ProcessRegistry.isPidAlive = (pid) => (pid === 111111 ? false : stubbornAlive);
+      ProcessRegistry.killPid = (pid, force) => {
+        killed.push({ pid, force });
+        if (pid === 222222 && force) stubbornAlive = false;
+      };
+
+      mgr.runningBots.set('acc-fast', { child: { pid: 111111 }, stop: () => {} });
+      mgr.runningBots.set('acc-stubborn', { child: { pid: 222222 }, stop: () => {} });
+
+      try {
+        await mgr.detachAndStopLocalProcessesForRestart(80);
+        assert.deepStrictEqual(killed, [{ pid: 222222, force: true }]);
+        assert.deepStrictEqual(unregistered.sort(), ['acc-fast', 'acc-stubborn']);
+        assert.strictEqual(mgr.runningBots.size, 0);
+      } finally {
+        ProcessRegistry.isPidAlive = origIsAlive;
+        ProcessRegistry.killPid = origKill;
+      }
+    });
+
+    it('server.js awaits detachAndStopLocalProcessesForRestart and AppContext includes avatarUrl in STATS_COMPARE_KEYS', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const rootDir = path.resolve(__dirname, '..');
+      const serverSrc = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
+      const appCtxSrc = fs.readFileSync(path.join(rootDir, 'public/src/context/AppContext.jsx'), 'utf8');
+
+      assert.match(serverSrc, /await\s+app\.multiBotManager\.detachAndStopLocalProcessesForRestart\(/);
+      assert.match(appCtxSrc, /STATS_COMPARE_KEYS[\s\S]*'avatarUrl'/);
+      assert.match(appCtxSrc, /STATS_COMPARE_KEYS\.every\(\(k\)\s*=>\s*prevLiveStats\[k\]\s*===\s*mergedStats\[k\]\)/);
+    });
+  });
+
 });

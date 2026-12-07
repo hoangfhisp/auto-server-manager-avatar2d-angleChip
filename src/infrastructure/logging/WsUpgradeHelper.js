@@ -2,6 +2,8 @@ const crypto = require('crypto');
 const config = require('../../../config');
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const MAX_WS_FRAME_BYTES = 16 * 1024;
+const MAX_WS_BUFFER_BYTES = 32 * 1024;
 
 /**
  * WsUpgradeHelper (Infrastructure Layer)
@@ -103,17 +105,33 @@ class WsUpgradeHelper {
     );
 
     let closed = false;
+    let rxBuf = Buffer.alloc(0);
     const cleanup = () => {
       if (closed) return;
       closed = true;
+      rxBuf = Buffer.alloc(0);
       if (typeof onClose === 'function') {
         try { onClose(); } catch (e) {}
       }
     };
 
-    let rxBuf = Buffer.alloc(0);
+    const abortWithClose = (code = 1009) => {
+      if (!closed && !socket.destroyed) {
+        const closePayload = Buffer.allocUnsafe(2);
+        closePayload.writeUInt16BE(code, 0);
+        try { socket.write(WsUpgradeHelper.encodeFrame(closePayload, 0x8)); } catch (e) {}
+        try { socket.destroy(); } catch (e) {}
+      }
+      cleanup();
+    };
+
     socket.on('data', (chunk) => {
-      rxBuf = Buffer.concat([rxBuf, chunk]);
+      if (closed) return;
+      if (rxBuf.length + chunk.length > MAX_WS_BUFFER_BYTES) {
+        abortWithClose(1009);
+        return;
+      }
+      rxBuf = rxBuf.length === 0 ? chunk : Buffer.concat([rxBuf, chunk]);
       while (rxBuf.length >= 2) {
         const b0 = rxBuf[0];
         const b1 = rxBuf[1];
@@ -128,8 +146,22 @@ class WsUpgradeHelper {
           offset = 4;
         } else if (payloadLen === 127) {
           if (rxBuf.length < 10) return;
+          const high32 = rxBuf.readUInt32BE(2);
+          if (high32 !== 0) {
+            abortWithClose(1009);
+            return;
+          }
           payloadLen = rxBuf.readUInt32BE(6);
           offset = 10;
+        }
+
+        if ((opcode === 0x8 || opcode === 0x9 || opcode === 0xA) && payloadLen > 125) {
+          abortWithClose(1002);
+          return;
+        }
+        if (payloadLen > MAX_WS_FRAME_BYTES) {
+          abortWithClose(1009);
+          return;
         }
 
         const maskLen = masked ? 4 : 0;
@@ -187,5 +219,8 @@ class WsUpgradeHelper {
     };
   }
 }
+
+WsUpgradeHelper.MAX_WS_FRAME_BYTES = MAX_WS_FRAME_BYTES;
+WsUpgradeHelper.MAX_WS_BUFFER_BYTES = MAX_WS_BUFFER_BYTES;
 
 module.exports = WsUpgradeHelper;

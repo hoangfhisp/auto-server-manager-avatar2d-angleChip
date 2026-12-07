@@ -18,12 +18,12 @@ const gracefulShutdown = async (signal) => {
   console.log(`🛑 [Server] Nhận tín hiệu ${signal}, đang dừng gọn các tiến trình bot cục bộ...`);
   const forceTimer = setTimeout(() => {
     process.exit(0);
-  }, 3000);
+  }, 5000);
   if (forceTimer.unref) forceTimer.unref();
 
   try {
     if (app.multiBotManager && typeof app.multiBotManager.detachAndStopLocalProcessesForRestart === 'function') {
-      app.multiBotManager.detachAndStopLocalProcessesForRestart();
+      await app.multiBotManager.detachAndStopLocalProcessesForRestart(2000);
     }
     await app.stop();
   } catch (e) {}

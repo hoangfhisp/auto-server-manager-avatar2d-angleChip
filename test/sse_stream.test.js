@@ -521,4 +521,66 @@ describe('Server-Sent Events (SSE) Live Stream Test Suite (GET /api/events)', ()
       assert.equal(bus.getClientCount(), baseClients);
     }
   });
+
+  it('WS-002: rejects oversized WebSocket frame length (> MAX_WS_FRAME_BYTES) with Close 1009 and destroys socket', async () => {
+    const net = require('net');
+    const crypto = require('crypto');
+    const WsUpgradeHelper = require('../src/infrastructure/logging/WsUpgradeHelper');
+    const urlObj = new URL(serverCtx.baseUrl);
+    const port = Number(urlObj.port);
+    const host = urlObj.hostname;
+
+    const wsTicket = await fetchTicket(userAToken);
+
+    const conn = await new Promise((resolve, reject) => {
+      const sock = net.createConnection({ host, port }, () => {
+        const key = crypto.randomBytes(16).toString('base64');
+        sock.write([
+          `GET /api/ws?ticket=${encodeURIComponent(wsTicket)} HTTP/1.1`,
+          `Host: ${host}:${port}`,
+          'Upgrade: websocket',
+          'Connection: Upgrade',
+          `Sec-WebSocket-Key: ${key}`,
+          'Sec-WebSocket-Version: 13',
+          '',
+          ''
+        ].join('\r\n'));
+      });
+      let headBuf = Buffer.alloc(0);
+      const onData = (chunk) => {
+        headBuf = Buffer.concat([headBuf, chunk]);
+        const idx = headBuf.indexOf('\r\n\r\n');
+        if (idx !== -1) {
+          sock.removeListener('data', onData);
+          resolve({ sock, head: headBuf.subarray(0, idx).toString('utf8') });
+        }
+      };
+      sock.on('data', onData);
+      sock.on('error', reject);
+    });
+
+    assert.ok(conn.head.startsWith('HTTP/1.1 101'));
+
+    let closed = false;
+    const closePromise = new Promise((resolve) => {
+      conn.sock.once('close', () => {
+        closed = true;
+        resolve();
+      });
+    });
+
+    // Send a masked frame header declaring payloadLen = MAX_WS_FRAME_BYTES + 1 without sending the body
+    const badHeader = Buffer.alloc(14);
+    badHeader[0] = 0x81;
+    badHeader[1] = 0x80 | 127;
+    badHeader.writeUInt32BE(0, 2);
+    badHeader.writeUInt32BE(WsUpgradeHelper.MAX_WS_FRAME_BYTES + 1, 6);
+    conn.sock.write(badHeader);
+
+    await Promise.race([
+      closePromise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Expected oversized WS frame to close socket')), 1500))
+    ]);
+    assert.equal(closed, true);
+  });
 });
