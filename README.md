@@ -6,9 +6,9 @@
 
 [![Node.js](https://img.shields.io/badge/Node.js-18%20|%2020%2B-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Database](https://img.shields.io/badge/Database-MySQL%20%7C%20Drizzle%20ORM-00758F?style=flat-square&logo=mysql&logoColor=white)](https://orm.drizzle.team/)
-[![Runtime](https://img.shields.io/badge/Runtime-MicroEmulator%20%7C%20OpenJDK%2017-ED8B00?style=flat-square&logo=openjdk&logoColor=white)](https://adoptium.net/)
+[![Runtime](https://img.shields.io/badge/Runtime-MicroEmulator%20%7C%20OpenJDK%208%20%26%2017-ED8B00?style=flat-square&logo=openjdk&logoColor=white)](https://adoptium.net/)
 [![Payment](https://img.shields.io/badge/Billing-payOS%20%7C%20VietQR%2024%2F7-22C55E?style=flat-square)](https://payos.vn/)
-[![Platform](https://img.shields.io/badge/Platform-cPanel%20%7C%20Linux%20%7C%20Windows-FF6C37?style=flat-square)](docs/DEPLOYMENT_GUIDE.md)
+[![Platform](https://img.shields.io/badge/Platform-cPanel%20%7C%20Linux%20%7C%20Android%20Termux%20%7C%20Windows-FF6C37?style=flat-square)](docs/DEPLOYMENT_GUIDE.md)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
 [System Overview](#1-system-overview) · [Core Problems Solved](#2-core-problems-solved--motivation) · [In-Game Automation Engine](#3-in-game-automation-engine--subtask-interleaving) · [Cost-Optimized Proxy Allocation](#4-cost-optimized-proxy-allocation-engine) · [Rental SaaS & Billing](#5-multi-tenant-rental-marketplace--billing-engine) · [Engine Architecture](#6-high-level-engine-architecture) · [Reliability & Security](#7-reliability-structured-logging--security-guards) · [Quickstart](#8-quickstart-guide) · [Documentation Hub](#9-documentation-hub) · [License](#10-license)
@@ -19,7 +19,7 @@
 
 ## 1. System Overview
 
-**Avatar Multi-Bot Manager** is a cloud-native background execution daemon, multi-tenant rental marketplace, and operations platform for **Avatar 2D** (Teamobi). It coordinates dozens to hundreds of persistent, headless game accounts running concurrently across cloud Virtual Private Servers (VPS), Linux servers, or standard cPanel shared hosting environments with zero graphical display overhead.
+**Avatar Multi-Bot Manager** is a cloud-native background execution daemon, multi-tenant rental marketplace, and operations platform for **Avatar 2D** (Teamobi). It coordinates dozens to hundreds of persistent, headless game accounts running concurrently across cloud Virtual Private Servers (VPS), Linux servers, standard cPanel shared hosting, or non-root Android devices via [Termux](https://termux.dev/) with zero graphical display overhead.
 
 The platform bridges an ultra-low-footprint **Java Headless Launcher** (~45MB RAM per bot instance) with an enterprise **Node.js Supervisor Core** providing:
 * Automated, continuous game execution routines (Farming, Fishing, Mining, Ore Selling, Child Care, Event Gift Hunting).
@@ -212,6 +212,10 @@ On login, logout, and unauthorized events, React state vectors (`accounts`, `sta
 ### 7.4. Server-Side Ownership Enforcement (RBAC)
 Every mutating API endpoint (`start`, `stop`, `auto`, `setup`, `delete`, `reset`) validates `account.userId === req.user.sub`. Passwords are permanently masked as `******` across all public API envelopes.
 
+### 7.5. Cross-JDK Compatibility & Reverse-Proxy SSE Resilience
+* **OpenJDK 8 / 17 / 21 Reflection Safety:** `SingleBotProcess` passes `-Dsun.reflect.inflationThreshold=2147483647` and `AvatarModAdapter` patches `MIDletClassLoader` for `jdk.internal.reflect.*`, preventing 20-second `NoClassDefFoundError` crashes on OpenJDK 17+ while keeping cPanel OpenJDK 8 flags untouched.
+* **Zero-Buffer Real-Time SSE:** `SseEventBus` sends `Content-Encoding: identity`, `X-Accel-Buffering: no`, `res.flushHeaders()`, TCP `setNoDelay(true)`, and an initial 2KB incompressible padding with a 15s heartbeat so Cloudflare Tunnel, Nginx, and LiteSpeed deliver logs with zero delay. `AccountLogsModal` reuses `AppContext`'s shared ticket-authenticated SSE stream.
+
 ---
 
 ## 8. Quickstart Guide
@@ -277,7 +281,7 @@ Deep-dive operational and technical guides are maintained in the [`docs/`](docs/
 | [**Rental Engine & Proxy Lifecycle**](docs/RENTAL_AND_PROXY_LIFECYCLE.md) | Best-Fit Decreasing packing, 2-hour Waterfall Migration rules, pro-rata refund mathematics, and abuse prevention |
 | [**RESTful API & Event Specification**](docs/API_SPECIFICATION.md) | Complete endpoint catalog, Server-Sent Events (SSE) schemas, payload structures, and payOS webhook verification |
 | [**Database Schema & Persistence**](docs/DATABASE.md) | MySQL Entity Relationship Diagram (ERD), tables, indexing strategies, and automated schema migrations |
-| [**Production Deployment Guide**](docs/DEPLOYMENT_GUIDE.md) | Step-by-step instructions for cPanel Hosting (Setup Node.js App), Linux VPS (Systemd), and Windows Workstation |
+| [**Production Deployment Guide**](docs/DEPLOYMENT_GUIDE.md) | Step-by-step instructions for cPanel Hosting (Setup Node.js App), Linux VPS (Systemd), Android Termux (`termux-services` + Cloudflare Tunnel), and Windows Workstation |
 | [**UI/UX Design Engine**](docs/DESIGN.md) | Porsche & Apple Minimalist design tokens, split layout, theme tokens, and SVG vector iconography |
 
 ---
@@ -286,6 +290,7 @@ Deep-dive operational and technical guides are maintained in the [`docs/`](docs/
 
 * **cPanel Shared Hosting**: Deploys directly via **Setup Node.js App** (Phusion Passenger wrapper `app.js`). Runs with zero root requirements using self-contained portable OpenJDK. See the [cPanel Deployment Guide](docs/DEPLOYMENT_GUIDE.md#2-deploying-on-cpanel-via-setup-nodejs-app).
 * **Linux VPS (Ubuntu / Debian)**: Supervises bot daemons via `systemd` or PM2 with headless virtual framebuffer. See the [Linux VPS Guide](docs/DEPLOYMENT_GUIDE.md#3-deploying-on-linux-vps-ubuntu-2204--debian-12).
+* **Android (Termux Native — Non-Root)**: Runs Node.js, MariaDB, OpenJDK 17, and Cloudflare Tunnel 24/7 via `termux-services` (`runit`). See the [Android Termux Guide](docs/DEPLOYMENT_GUIDE.md#35-deploying-on-android-via-termux-non-root--termux-services--cloudflare-tunnel) and [Termux](https://termux.dev/).
 * **Windows Workstation**: Executes natively using PowerShell / CMD with installed Node.js and JDK.
 
 ---
@@ -298,5 +303,5 @@ This project is licensed under the [MIT License](LICENSE).
 ---
 
 ## Business Intelligence & Admin Dashboard
-- See [BI_KPI_AND_ADMIN_GUIDE.md](file:///c:/Users/hoang/Downloads/test-cpanel-avatar/docs/BI_KPI_AND_ADMIN_GUIDE.md) for the 8 BI endpoints, streaming CSV export, Admin Users 360°, Audit Logs, and Data Quality checks.
-- See [CHANGELOG.md](file:///c:/Users/hoang/Downloads/test-cpanel-avatar/CHANGELOG.md) for recent changes.
+- See [BI_KPI_AND_ADMIN_GUIDE.md](docs/BI_KPI_AND_ADMIN_GUIDE.md) for the 8 BI endpoints, streaming CSV export, Admin Users 360°, Audit Logs, and Data Quality checks.
+- See [CHANGELOG.md](CHANGELOG.md) for recent changes.

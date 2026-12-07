@@ -10,6 +10,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **cPanel Shared/Cloud** | Phusion Passenger | Portable OpenJDK 8 (No root) | Continuous HTTP Listener | Low-cost 24/7 web hosting |
 | **Linux VPS (Ubuntu/Debian)** | Systemd / PM2 | System OpenJDK 8 | Native System Daemon | Enterprise multi-bot farm |
+| **Android (Termux Native)** | `termux-services` (`runit`) | System OpenJDK 17 (ARM32) | `runsvdir` + `termux-wake-lock` | Portable 24/7 low-power mobile server |
 | **Windows Workstation** | Node CLI / Terminal | Installed JDK 8+ | Developer Terminal | Local mod testing & development |
 
 ---
@@ -71,7 +72,7 @@ sudo apt install -y nodejs
 ### Step 2: Clone & Configure
 ```bash
 cd /opt
-git clone https://github.com/hoangbmt023/auto-server-manager-avatar2d-angleChip.git avatar-bot
+git clone https://github.com/hoangfhisp/auto-server-manager-avatar2d-angleChip.git avatar-bot
 cd avatar-bot
 npm install --omit=dev
 cp .env.example .env.production
@@ -114,6 +115,127 @@ sudo systemctl status avatar-bot
 
 ---
 
+## 3.5. Deploying on Android via Termux (Non-Root + `termux-services` + Cloudflare Tunnel)
+
+Android devices (e.g., ARM32 `armeabi-v7a` phones) can run the full Node.js + MariaDB + OpenJDK 17 stack 24/7 without root using Termux, `termux-services` (`runit`), and Cloudflare Tunnel.
+
+> [!IMPORTANT]
+> **Official Termux Downloads & Documentation (Do NOT use Google Play Store):**
+> * [Termux Official Website](https://termux.dev/) · [Termux on F-Droid (Recommended)](https://f-droid.org/packages/com.termux/) · [Termux GitHub Releases](https://github.com/termux/termux-app/releases) · [Termux Wiki](https://wiki.termux.com/wiki/Main_Page)
+
+### Step 1: Required Android / MIUI Permissions & OS Settings
+
+Before installing packages, grant the following permissions so Android/MIUI does not suspend background daemons when the screen turns off or USB is unplugged:
+
+| Permission / Setting | Purpose | Reference |
+| :--- | :--- | :--- |
+| **Battery Optimization → Unrestricted / No restrictions** | Prevents Android Doze from killing `node`, `cloudflared`, or `mariadbd` on battery | Android App Info → Battery |
+| **WakeLock (`termux-wake-lock`)** | Keeps CPU & Wi-Fi awake while screen is off | [Termux WakeLock Wiki](https://wiki.termux.com/wiki/Termux-wake-lock) |
+| **Notifications (Android 13+)** | Required for the persistent Termux foreground service & **Acquire wakelock** button | Android App Info → Notifications |
+| **Autostart & Recents Lock (MIUI / ColorOS / OneUI)** | Prevents vendor OEM task cleaners from sweeping Termux | App Info → Autostart; lock Termux in Recents |
+| **Storage (`termux-setup-storage`)** *(Optional)* | Needed only if copying `.jar` files or backups from `/sdcard/Download` | [Termux Storage Wiki](https://wiki.termux.com/wiki/Internal_and_external_storage) |
+| **Phantom Process Killer** *(Android 12–14)* | Disable child-process limits if running multiple Java bots (`Developer Options → Disable child process restrictions` or `max_phantom_processes=2147483647`) | [Termux Android 12+ Guide](https://github.com/termux/termux-app#android-12-phantom-process-killer) |
+
+### Step 2: Install Runtime Packages & Activate `termux-services`
+
+```bash
+pkg update -y && pkg upgrade -y
+pkg install -y git nodejs openjdk-17 mariadb cloudflared termux-services openssh
+```
+
+* `nodejs` & `openjdk-17`: Runs the Node.js supervisor and headless Java bot processes.
+* `mariadb`: Local MySQL-compatible database.
+* `cloudflared`: Exposes `http://127.0.0.1:3001` over HTTPS without port forwarding ([Cloudflare Tunnel Docs](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)).
+* `termux-services`: Provides `runit` (`runsvdir` / `sv`) to keep services alive independently of USB/ADB ([Termux-services Wiki](https://wiki.termux.com/wiki/Termux-services)).
+
+> **Important:** After installing `termux-services`, **force-close and reopen the Termux app once** so `runsvdir` starts supervising `$PREFIX/var/service`.
+
+### Step 3: Initialize MariaDB & Create Database
+
+```bash
+mariadb-install-db
+sv-enable mysqld
+sv up mysqld
+mariadb -u root -e "CREATE DATABASE IF NOT EXISTS avatar_2d_bot_manager CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+```
+
+### Step 4: Clone Repository, Configure `.env.production` & Compile Java Engine
+
+```bash
+mkdir -p ~/deploy/autos ~/logs
+cd ~/deploy/autos
+git clone https://github.com/hoangfhisp/auto-server-manager-avatar2d-angleChip.git
+cd auto-server-manager-avatar2d-angleChip
+npm install
+cp .env.example .env.production
+# Edit .env.production: set NODE_ENV=production, PORT=3001, DB_*, APP_SECRET, JWT_SECRET,
+# SINGLE_WORKER_MODE=true, and CORS_ALLOWED_ORIGINS=https://your-domain.trycloudflare.com
+node java-engine/build.js
+```
+
+### Step 5: Register Persistent Services (`avatar-bot` & `cloudflared`) under `runit`
+
+> [!WARNING]
+> Do **not** start `node` via `adb shell` (even with `nohup`). Processes spawned from `adbd` are grouped under the USB ADB cgroup and will be killed when the USB cable is unplugged, causing `502 Bad Gateway` on Cloudflare Tunnel. Always supervise `node` under Termux `runsvdir`.
+
+```bash
+mkdir -p $PREFIX/var/service/avatar-bot
+cat << 'EOF' > $PREFIX/var/service/avatar-bot/run
+#!/data/data/com.termux/files/usr/bin/sh
+export PREFIX=/data/data/com.termux/files/usr
+export HOME=/data/data/com.termux/files/home
+export PATH=$PREFIX/bin:$PATH
+export NODE_ENV=production
+export SINGLE_WORKER_MODE=true
+mkdir -p "$HOME/logs"
+cd "$HOME/deploy/autos/auto-server-manager-avatar2d-angleChip" || exit 1
+exec node --v8-pool-size=1 --max-old-space-size=192 server.js >> "$HOME/logs/avatar-bot.log" 2>&1
+EOF
+chmod 700 $PREFIX/var/service/avatar-bot/run
+sv-enable avatar-bot
+```
+
+To expose `http://127.0.0.1:3001` over HTTPS via Cloudflare Tunnel under `runit` (`$PREFIX/var/service/cloudflared/run`), choose one of the two options below:
+
+#### Option A — Free Temporary Domain (Quick Tunnel `trycloudflare.com`)
+Suitable for quick testing (the URL changes every time `cloudflared` restarts):
+```bash
+mkdir -p $PREFIX/var/service/cloudflared
+cat << 'EOF' > $PREFIX/var/service/cloudflared/run
+#!/data/data/com.termux/files/usr/bin/sh
+# Use --protocol http2 for smoother SSE/WebSocket streaming (avoids QUIC UDP pacing delays)
+exec cloudflared tunnel --protocol http2 --url http://127.0.0.1:3001 2>&1
+EOF
+chmod 700 $PREFIX/var/service/cloudflared/run
+sv-enable cloudflared
+```
+
+#### Option B — Custom Domain (Cloudflare Named Tunnel — Recommended for Production)
+If you own a domain (e.g. `yourdomain.com`) managed on Cloudflare DNS:
+1. In **Cloudflare Zero Trust Dashboard → Networks → Tunnels**, create a new **Cloudflared** tunnel and copy the `<TUNNEL_TOKEN>`.
+2. Under **Public Hostname**, add `yourdomain.com` (or `bot.yourdomain.com`) pointing to Service `HTTP` → `127.0.0.1:3001`.
+3. Register `$PREFIX/var/service/cloudflared/run` on Termux (never commit `<TUNNEL_TOKEN>` to git):
+```bash
+mkdir -p $PREFIX/var/service/cloudflared
+cat << 'EOF' > $PREFIX/var/service/cloudflared/run
+#!/data/data/com.termux/files/usr/bin/sh
+exec cloudflared tunnel --protocol http2 run --token "<YOUR_TUNNEL_TOKEN>" 2>&1
+EOF
+chmod 700 $PREFIX/var/service/cloudflared/run
+sv-enable cloudflared
+```
+4. Update `CORS_ALLOWED_ORIGINS=https://yourdomain.com` in `.env.production` and run `sv restart avatar-bot`.
+
+### Step 6: Daily Management, Logs & Update Workflow
+
+* **Service control** (run inside Termux or SSH): `sv status avatar-bot`, `sv restart avatar-bot`, `sv down avatar-bot`, `sv up avatar-bot`.
+* **View logs**: `tail -f ~/logs/avatar-bot.log`.
+* **Update code**: `cd ~/deploy/autos/auto-server-manager-avatar2d-angleChip && git pull && node java-engine/build.js && sv restart avatar-bot`.
+* **Keep awake on battery**: Run `termux-wake-lock` once per Termux session.
+* **Wi-Fi Stability (Recommended)**: Assign a **Static IP** (e.g. `192.168.1.55/24`, Gateway `192.168.1.1`) in Android Wi-Fi settings to prevent periodic router DHCP lease drops (`CMD_IP_CONFIGURATION_LOST`).
+
+---
+
 ## 4. JVM Memory & Process Tuning for Constrained Environments
 
 When running dozens of Java processes under CloudLinux LVE or VPS memory limits, untuned JVM instances will quickly consume all physical RAM and trigger the OS killer or `spawn EAGAIN` errors.
@@ -131,6 +253,8 @@ When running dozens of Java processes under CloudLinux LVE or VPS memory limits,
 > * `-Xms8M -Xmx64M` + `Min/MaxHeapFreeRatio=10/25`: Keeps per-bot RSS ~35–55MB and returns unused heap to the OS after login.
 > * `-XX:CompressedClassSpaceSize=8M` & `MALLOC_ARENA_MAX=2`: Eliminates the ~1GB default HotSpot virtual memory reservation and glibc arena bloat on multi-core cPanel/VPS hosts.
 > * `-XX:+UseSerialGC -XX:ActiveProcessorCount=1 -XX:CICompilerCount=1`: Minimizes GC/JIT threads. Set `BOT_ULTRA_LOW_THREADS=true` in `.env` on strict cPanel NPROC limits to enable `-Xint` (cuts the JIT compiler thread completely).
+> * **Cross-JDK Reflection & IPv4 Flags**: `SingleBotProcess.js` automatically passes `-Dsun.reflect.inflationThreshold=2147483647` (keeps reflection on JNI native accessors across OpenJDK 8/17/21 so `MIDletClassLoader` never fails with `NoClassDefFoundError: jdk/internal/reflect/MethodAccessorImpl`), `-Djava.net.preferIPv4Stack=true`, and `-Djava.net.preferIPv6Addresses=false`.
+> * **Android ARM32 Profile (`process.platform === 'android'`)**: Automatically adjusts to `-Xms16M`, `-Xss256k`, `-XX:ReservedCodeCacheSize=24M`, and omits `-client` / `-XX:ActiveProcessorCount=1` / strict metaspace caps to avoid ARM32 OpenJDK 17 startup and socket-tick stalls, while leaving Linux x64 cPanel OpenJDK 8 flags untouched.
 
 ---
 
@@ -156,7 +280,7 @@ server {
     }
 
     # Dedicated SSE Route: Disable all buffering
-    location /api/bot/logs/stream {
+    location /api/events {
         proxy_pass http://127.0.0.1:3001;
         proxy_http_version 1.1;
         proxy_set_header Connection '';
@@ -177,7 +301,7 @@ On cPanel hosting with LiteSpeed Web Server, add the following to your public ro
 <IfModule mod_rewrite.c>
     RewriteEngine On
     # Disable LiteSpeed output buffering on SSE stream
-    RewriteRule ^api/bot/logs/stream$ - [E=no-gzip:1]
+    RewriteRule ^api/events$ - [E=no-gzip:1]
 </IfModule>
 ```
 
@@ -220,4 +344,5 @@ On cPanel hosting with LiteSpeed Web Server, add the following to your public ro
 
 ## SSE & Environment Notes (Updated)
 - SSE endpoint uses `POST /api/events/ticket` followed by `GET /api/events?ticket=<ticket>`.
-- Ensure reverse proxies (Nginx/Apache) disable buffering (`X-Accel-Buffering: no`) for `/api/events`.
+- `SseEventBus` sends `Content-Encoding: identity`, `X-Accel-Buffering: no`, `res.flushHeaders()`, TCP `setNoDelay(true)`, an initial 2KB incompressible base64 comment padding (`retry: 3000`), and a 15s heartbeat so Cloudflare Tunnel, Nginx, and LiteSpeed flush real-time logs with zero buffering delay.
+- `corsMiddleware` and `SseEventBus` normalize trailing slashes in `CORS_ALLOWED_ORIGINS` and allow same-host reverse-proxied origins via `x-forwarded-host` / `host`.

@@ -69,6 +69,9 @@ java \
 > * **Process Isolation State Machine:** `SingleBotProcess` tracks atomic lifecycle states: `IDLE` $\rightarrow$ `STARTING` $\rightarrow$ `RUNNING` $\rightarrow$ `STOPPING` $\rightarrow$ `STOPPED`.
 > * **Stop/Start Race Immunity:** Process termination holds dedicated instance references, ensuring stale `close` callbacks from dying JVMs cannot invalidate newly spawned child processes.
 > * **Protected Credentials:** Password credentials are never exposed in Linux process listings (`ps aux`), operating via runtime `env.AVATAR_PASS` fallback in `AvatarHeadlessLauncher.java`.
+> * **OpenJDK 17+ `MIDletClassLoader` Compatibility:** `SingleBotProcess` passes `-Dsun.reflect.inflationThreshold=2147483647` and `AvatarModAdapter.getClassLoader()` ignores `org.microemu.app.launcher.Launcher` while invoking `MIDletClassLoader.disableClassPreporcessing` for `jdk.internal.reflect.*`, preventing 20-second `NoClassDefFoundError` reflection crashes.
+> * **Mod Reconnect Suppression & Telemetry:** `AvatarModAdapter.cancelModAutoReconnect()` safely disables ChipMix's internal `ge.class` reconnect loop (guarded by `Runnable.class.isAssignableFrom` and static `boolean` checks so non-ChipMix JARs on cPanel Hosting are unaffected). `[NET_DEBUG]` socket telemetry is gated behind `-Davatar.debug`.
+> * **IPC & Auto-Restore Hardening:** `SingleBotProcess` omits unchanged base64 `avatarUrl` frames from `bot-stats` deltas and resets `restartAttempts = 0` on `online`. `BotIpcProtocol` skips redundant `bot-auto-status` emissions and prevents transient `[PLAYER_STATS]` packets during `pending`/`disconnected` states from wiping persisted `runningAutoStates` in MySQL.
 
 ### Process Supervision State Machine
 
