@@ -248,6 +248,19 @@ class MultiBotManager extends EventEmitter {
       console.log(`🤖 Tự động khôi phục treo ${idList.length} tài khoản Avatar từ MySQL...`);
       for (const accId of idList) {
         try {
+          const regBot = this.processRegistry.getBot(accId);
+          if (
+            regBot &&
+            regBot.pid &&
+            regBot.workerPid &&
+            regBot.workerPid !== process.pid &&
+            !ProcessRegistry.isPidAlive(regBot.workerPid)
+          ) {
+            console.warn(`⚠️ [MultiBotManager] Phát hiện tiến trình bot mồ côi [${regBot.username || accId}] (PID ${regBot.pid}, worker cũ ${regBot.workerPid} đã tắt). Đang thu hồi để khởi chạy lại...`);
+            ProcessRegistry.killPid(regBot.pid, true);
+            this.processRegistry.unregister(accId, { pid: regBot.pid, startTime: regBot.startTime });
+            await new Promise(resolve => setTimeout(resolve, 300));
+          }
           if (!this.isAccountRunning(accId)) {
             const restoreAutoType = savedAutoStates[accId] || null;
             await this.startAccount(accId, { restoreAutoType });
@@ -460,11 +473,13 @@ class MultiBotManager extends EventEmitter {
       const uptimeSec = rec.startTime ? Math.floor((Date.now() - rec.startTime) / 1000) : 0;
       statuses[accId] = {
         running: true,
+        userId: rec.userId || null,
         pid: rec.pid,
         workerPid: rec.workerPid,
         uptimeSeconds: uptimeSec,
         accountState: rec.accountState || { state: 'online', message: 'Đang Treo Online', isError: false },
         autoState: rec.autoState || { isRunning: false, autoType: null, status: 'idle', message: '' },
+        eventState: rec.eventState || null,
         stats: rec.stats || {
           coins: 0,
           gold: 0,
@@ -490,6 +505,16 @@ class MultiBotManager extends EventEmitter {
       runningAccountIds,
       instances: statuses
     };
+  }
+
+  detachAndStopLocalProcessesForRestart() {
+    for (const [accId, botProcess] of this.runningBots.entries()) {
+      try {
+        botProcess.stop(true);
+      } catch (e) {}
+      this.processRegistry.unregister(accId);
+    }
+    this.runningBots.clear();
   }
 }
 

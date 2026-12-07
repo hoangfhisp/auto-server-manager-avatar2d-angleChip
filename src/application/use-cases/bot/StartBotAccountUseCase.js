@@ -257,6 +257,7 @@ class StartBotAccountUseCase {
 
         // Register with Shared Process Registry on disk
         this.multiBotManager.processRegistry.register(accountId, {
+          userId: ownerUserId,
           username: account.username,
           serverId: account.serverId !== undefined ? account.serverId : 0,
           serverName: account.serverName || '',
@@ -265,7 +266,8 @@ class StartBotAccountUseCase {
           startTime: botProcess.startTime || Date.now(),
           stats: botProcess.playerStats,
           accountState: botProcess.accountState,
-          autoState: botProcess.autoState
+          autoState: botProcess.autoState,
+          eventState: botProcess.eventState || null
         });
 
         await this.multiBotManager.persistRunningState();

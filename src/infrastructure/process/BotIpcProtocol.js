@@ -205,14 +205,29 @@ class BotIpcProtocol {
               statusMsg = `Đang chăm em bé (từ ${friendly})...`;
             }
 
-            result.autoStatusUpdate = {
-              isRunning: true,
-              autoType: primaryType,
-              subTask: subTask,
-              status: 'running',
-              message: statusMsg
-            };
-          } else if (!parsed.isAutoRunning && currentAutoState && currentAutoState.isRunning) {
+            if (
+              Boolean(currentAutoState?.isRunning) !== true ||
+              currentAutoState?.autoType !== primaryType ||
+              (currentAutoState?.subTask || null) !== subTask ||
+              currentAutoState?.status !== 'running' ||
+              currentAutoState?.message !== statusMsg
+            ) {
+              result.autoStatusUpdate = {
+                isRunning: true,
+                autoType: primaryType,
+                subTask: subTask,
+                status: 'running',
+                message: statusMsg
+              };
+            }
+          } else if (
+            !parsed.isAutoRunning &&
+            currentAutoState &&
+            currentAutoState.isRunning &&
+            currentAutoState.status !== 'pending' &&
+            currentAccountState &&
+            currentAccountState.state === 'online'
+          ) {
             result.autoStatusUpdate = {
               isRunning: false,
               autoType: null,
