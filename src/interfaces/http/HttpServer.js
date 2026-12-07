@@ -7,6 +7,7 @@ const config = require('../../../config');
 
 // Infrastructure & Persistence
 const SseEventBus = require('../../infrastructure/logging/SseEventBus');
+const WsUpgradeHelper = require('../../infrastructure/logging/WsUpgradeHelper');
 const { defaultJwtService } = require('../../infrastructure/security/JwtService');
 const ErrorResponse = require('../../application/dtos/common/ErrorResponse');
 const { defaultPool } = require('../../infrastructure/database/MySqlConnectionPool');
@@ -464,6 +465,33 @@ class HttpServer {
     });
   }
 
+  _pushInitialLiveSnapshot(client) {
+    if (!client || !this.multiBotManager || typeof this.multiBotManager.getAllStatuses !== 'function') {
+      return;
+    }
+    try {
+      const allStatuses = this.multiBotManager.getAllStatuses();
+      const instances = allStatuses?.instances || {};
+      for (const [accountId, inst] of Object.entries(instances)) {
+        if (!inst || !inst.running) continue;
+        const ownerUserId = inst.userId || null;
+        if (inst.stats) {
+          const { avatarUrl, ...lightStats } = inst.stats;
+          this.sseEventBus.sendToClient(client, 'bot-stats', { accountId, stats: lightStats, userId: ownerUserId });
+        }
+        if (inst.accountState) {
+          this.sseEventBus.sendToClient(client, 'bot-account-status', { accountId, state: inst.accountState, userId: ownerUserId });
+        }
+        if (inst.autoState) {
+          this.sseEventBus.sendToClient(client, 'bot-auto-status', { accountId, autoState: inst.autoState, userId: ownerUserId });
+        }
+        if (inst.eventState) {
+          this.sseEventBus.sendToClient(client, 'bot-event-status', { accountId, eventState: inst.eventState, userId: ownerUserId });
+        }
+      }
+    } catch (snapErr) {}
+  }
+
   initServer() {
     const helpers = {
       sendJson: this.sendJson.bind(this),
@@ -496,10 +524,12 @@ class HttpServer {
         } catch (ticketErr) {
           return this.sendJson(res, 401, ErrorResponse.message(ticketErr.message || 'SSE ticket không hợp lệ hoặc đã hết hạn!'));
         }
-        return this.sseEventBus.addClient(res, req, {
+        const client = this.sseEventBus.addClient(res, req, {
           userId: decodedTicket.userId,
           role: decodedTicket.role
         });
+        this._pushInitialLiveSnapshot(client);
+        return;
       }
 
       // 3. Public API check auth endpoint (fail-closed if password not set, timing-safe comparison)
@@ -555,6 +585,39 @@ class HttpServer {
 
       // Static Files Serving
       this.serveStaticFile(pathname, res);
+    });
+
+    this.server.on('upgrade', (req, socket) => {
+      const parsedUrl = url.parse(req.url || '', true);
+      if (parsedUrl.pathname !== '/api/ws') {
+        try { socket.destroy(); } catch (e) {}
+        return;
+      }
+      if (!WsUpgradeHelper.isOriginAllowed(req)) {
+        WsUpgradeHelper.rejectSocket(socket, 403, 'CORS policy: WebSocket origin not allowed');
+        return;
+      }
+      const ticket = parsedUrl.query?.ticket;
+      let decodedTicket;
+      try {
+        decodedTicket = defaultJwtService.verifySseTicket(ticket);
+      } catch (ticketErr) {
+        WsUpgradeHelper.rejectSocket(socket, 401, ticketErr.message || 'WebSocket ticket không hợp lệ hoặc đã hết hạn!');
+        return;
+      }
+      let wsClient = null;
+      wsClient = WsUpgradeHelper.upgradeSocket(
+        req,
+        socket,
+        { userId: decodedTicket.userId, role: decodedTicket.role },
+        () => {
+          if (wsClient) this.sseEventBus.clients.delete(wsClient);
+        }
+      );
+      if (wsClient) {
+        this.sseEventBus.addWsClient(wsClient);
+        this._pushInitialLiveSnapshot(wsClient);
+      }
     });
   }
 
@@ -665,7 +728,13 @@ class HttpServer {
       if (typeof this.server.closeAllConnections === 'function') {
         this.server.closeAllConnections();
       }
-      await new Promise((resolve) => this.server.close(resolve));
+      await new Promise((resolve) => {
+        const fallback = setTimeout(resolve, 100);
+        this.server.close(() => {
+          clearTimeout(fallback);
+          resolve();
+        });
+      });
       this.server = null;
     }
   }

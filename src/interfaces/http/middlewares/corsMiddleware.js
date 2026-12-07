@@ -6,8 +6,21 @@ const config = require('../../../../config');
  * Dynamically whitelists origins based on CORS_ALLOWED_ORIGINS via config.
  */
 function corsMiddleware(req, res) {
-  const allowedOrigins = config.cors.allowedOrigins || ['*'];
+  const rawAllowedOrigins = config.cors.allowedOrigins || ['*'];
+  const normalizedAllowedOrigins = rawAllowedOrigins.map(o => (o === '*' ? '*' : String(o).trim().replace(/\/+$/, '')));
   const requestOrigin = req.headers.origin;
+  const normalizedRequestOrigin = requestOrigin ? String(requestOrigin).trim().replace(/\/+$/, '') : '';
+
+  let isSameHost = false;
+  if (requestOrigin) {
+    try {
+      const reqHostHeader = (req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').split(',')[0].trim().toLowerCase();
+      const originHost = new URL(requestOrigin).host.toLowerCase();
+      if (reqHostHeader && originHost === reqHostHeader) {
+        isSameHost = true;
+      }
+    } catch (e) {}
+  }
 
   let isAllowed = false;
   let originToSet = '';
@@ -16,7 +29,7 @@ function corsMiddleware(req, res) {
   if (!requestOrigin) {
     // Same-origin request (direct browser navigation, curl, server-to-server)
     isAllowed = true;
-  } else if (allowedOrigins.includes(requestOrigin)) {
+  } else if (isSameHost || normalizedAllowedOrigins.includes(normalizedRequestOrigin)) {
     isAllowed = true;
     originToSet = requestOrigin;
     allowCredentials = true;
@@ -27,7 +40,7 @@ function corsMiddleware(req, res) {
     isAllowed = true;
     originToSet = requestOrigin;
     allowCredentials = true;
-  } else if (allowedOrigins.includes('*')) {
+  } else if (normalizedAllowedOrigins.includes('*')) {
     isAllowed = true;
     originToSet = '*';
     allowCredentials = false; // Wildcard cannot be used with credentials

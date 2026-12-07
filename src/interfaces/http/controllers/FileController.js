@@ -107,8 +107,13 @@ class FileController {
       if (!fileId) {
         throw new BadRequestException('Thiếu ID File!', 'MISSING_FILE_ID');
       }
+      const previousActiveId = this.fileRepo && typeof this.fileRepo.getActiveFileId === 'function'
+        ? await this.fileRepo.getActiveFileId()
+        : null;
       const switched = await this.fileProfileService.switchFile(fileId);
-      this.broadcastChange();
+      if (previousActiveId !== fileId) {
+        this.broadcastChange();
+      }
       const resp = ApiResponse.success(switched, `Đã chuyển sang [${switched.name}]!`);
       resp.file = switched;
       return sendJson(res, 200, resp);
