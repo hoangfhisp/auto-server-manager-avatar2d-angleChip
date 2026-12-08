@@ -351,6 +351,11 @@ class SingleBotProcess extends EventEmitter {
     }
 
     try {
+      const RmsWriter = require('../storage/RmsWriter');
+      RmsWriter.migrateLegacySuiteIfNeeded(this.account, this.fileProfile ? this.fileProfile.id : 'file_1');
+    } catch (_) {}
+
+    try {
       const args = this.buildArgs(javaBin);
       const serverName = this.account.serverName || (this.account.serverId === 0 ? 'Hoàn Mỹ' : 'Diệu Kỳ');
       this.emitLog('system', `🚀 [${this.account.username}] Khởi chạy tiến trình bot trên Server [${serverName}]...`);

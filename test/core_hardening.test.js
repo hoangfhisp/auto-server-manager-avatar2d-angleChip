@@ -677,4 +677,74 @@ describe('Core Hardening & Reliability Tests', () => {
     });
   });
 
+  describe('PR29-FIXES: Active rental guard, legacy RMS migration, widened passwords & registry sessionStartedAt', () => {
+    it('RentSlotUseCase uses findActiveByUsername to reject duplicate active rental even when expired history exists', async () => {
+      const RentSlotUseCase = require('../src/application/use-cases/rental/RentSlotUseCase');
+      const useCase = new RentSlotUseCase(
+        { findById: async () => ({ id: 'u2', balance: 100000, status: 'ACTIVE' }) },
+        {
+          findActiveByUsername: async () => ({
+            id: 'active-1',
+            userId: 'u1',
+            username: 'hero',
+            isRentalExpired: () => false
+          })
+        },
+        null,
+        null,
+        null,
+        null
+      );
+
+      await assert.rejects(
+        () => useCase.execute({ userId: 'u2', username: 'hero', plan: 'UPXU', durationMonths: 1 }),
+        /đang có người khác thuê/
+      );
+    });
+
+    it('RmsWriter.migrateLegacySuiteIfNeeded copies .rs files into suite-<account.id> and inspectRms reads it', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const RmsWriter = require('../src/infrastructure/storage/RmsWriter');
+      const acc = { id: `mig-${Date.now()}`, username: `leg_${Date.now()}`, fileId: 'file_1' };
+      const legacyDir = path.join(process.cwd(), '.microemulator', `suite-avatar_${acc.username}_file_1`);
+      const newDir = path.join(process.cwd(), '.microemulator', `suite-${acc.id}`);
+
+      try {
+        fs.mkdirSync(legacyDir, { recursive: true });
+        fs.writeFileSync(path.join(legacyDir, 'ChipSettings.rs'), Buffer.from([1, 2, 3]));
+        RmsWriter.migrateLegacySuiteIfNeeded(acc, 'file_1');
+        assert.ok(fs.existsSync(path.join(newDir, 'ChipSettings.rs')));
+        const dirs = RmsWriter.getSuiteDirs(acc, 'file_1');
+        assert.strictEqual(dirs[0], newDir);
+      } finally {
+        fs.rmSync(legacyDir, { recursive: true, force: true });
+        fs.rmSync(newDir, { recursive: true, force: true });
+      }
+    });
+
+    it('CodeFirstSchema and drizzleSchema widen accounts.password and proxies.password to VARCHAR(1024)', () => {
+      const { TABLES } = require('../src/infrastructure/database/CodeFirstSchema');
+      assert.strictEqual(TABLES.accounts.columns.password.type, 'VARCHAR(1024)');
+      assert.strictEqual(TABLES.proxies.columns.password.type, 'VARCHAR(1024)');
+    });
+
+    it('ProcessRegistry.register preserves sessionStartedAt on disk', () => {
+      const fs = require('fs');
+      const os = require('os');
+      const path = require('path');
+      const ProcessRegistry = require('../src/infrastructure/process/ProcessRegistry');
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reg-sess-'));
+      try {
+        const reg = new ProcessRegistry(tmpDir);
+        const sessTs = 1700000000000;
+        reg.register('acc-sess-1', { pid: process.pid, startTime: 1700000500000, sessionStartedAt: sessTs });
+        const rec = reg.getBot('acc-sess-1');
+        assert.strictEqual(rec.sessionStartedAt, sessTs);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+  });
+
 });

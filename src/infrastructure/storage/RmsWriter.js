@@ -67,6 +67,52 @@ class RmsWriter {
     return Array.from(dirs);
   }
 
+  static migrateLegacySuiteIfNeeded(account, fileId = 'file_1') {
+    if (!account) return null;
+    const fId = account.fileId || fileId || 'file_1';
+    const rawId = account.appId || account.id;
+    if (!rawId) return null;
+    const safeId = String(rawId).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const primaryDir = path.join(process.cwd(), '.microemulator', `suite-${safeId}`);
+
+    const hasRsFiles = (dir) => {
+      try {
+        return fs.existsSync(dir) && fs.readdirSync(dir).some((f) => f.endsWith('.rs'));
+      } catch (_) {
+        return false;
+      }
+    };
+
+    if (hasRsFiles(primaryDir)) {
+      return primaryDir;
+    }
+
+    if (!account.username) return primaryDir;
+    const cleanUser = String(account.username).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const legacyCandidates = [
+      path.join(process.cwd(), '.microemulator', `suite-avatar_${cleanUser}_${fId}`),
+      path.join(process.cwd(), '.microemulator', `suite-avatar_${cleanUser}`)
+    ];
+
+    for (const legacyDir of legacyCandidates) {
+      if (legacyDir === primaryDir || !hasRsFiles(legacyDir)) continue;
+      try {
+        fs.mkdirSync(primaryDir, { recursive: true });
+        for (const file of fs.readdirSync(legacyDir)) {
+          if (!file.endsWith('.rs')) continue;
+          const dest = path.join(primaryDir, file);
+          if (!fs.existsSync(dest)) {
+            fs.copyFileSync(path.join(legacyDir, file), dest);
+          }
+        }
+        return primaryDir;
+      } catch (err) {
+        console.warn(`[RmsWriter] Lỗi di chuyển RMS cũ từ ${legacyDir} sang ${primaryDir}:`, err.message);
+      }
+    }
+    return primaryDir;
+  }
+
   /**
    * Cleans up all .microemulator RMS directories associated with a deleted account
    * @param {Object} account
@@ -569,13 +615,10 @@ class RmsWriter {
   static inspectRms(account, fileId = 'file_1', botFile = null) {
     const fId = account.fileId || fileId || 'file_1';
     const cleanUser = String(account.username || account.id).replace(/[^a-zA-Z0-9_-]/g, '_');
-    const safeAppId = `avatar_${cleanUser}_${fId}`;
-    const primaryDir = path.join(process.cwd(), '.microemulator', `suite-${safeAppId}`);
-
-    const candidateDirs = [
-      primaryDir,
-      path.join(process.cwd(), '.microemulator', `suite-avatar_${cleanUser}`)
-    ];
+    const rawId = account.appId || account.id;
+    const safeAppId = rawId ? String(rawId).replace(/[^a-zA-Z0-9_-]/g, '_') : '';
+    const candidateDirs = this.getSuiteDirs(account, fId);
+    const primaryDir = candidateDirs[0] || path.join(process.cwd(), '.microemulator', `suite-${safeAppId}`);
 
     let targetDir = null;
     for (const dir of candidateDirs) {

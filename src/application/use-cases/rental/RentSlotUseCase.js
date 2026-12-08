@@ -59,7 +59,25 @@ class RentSlotUseCase {
     }
 
     // 1. Kiểm tra xem nick game có đang được treo/thuê hoạt động ở slot khác không
-    const activeExisting = await this.accountRepo.findByUsername(cleanUsername, false);
+    let activeExisting = null;
+    if (typeof this.accountRepo.findActiveByUsername === 'function') {
+      activeExisting = await this.accountRepo.findActiveByUsername(cleanUsername);
+    } else if (typeof this.accountRepo.findAll === 'function') {
+      const allAccounts = await this.accountRepo.findAll();
+      const nowMs = Date.now();
+      activeExisting = (allAccounts || []).find((a) => {
+        if (!a || String(a.username || '').trim().toLowerCase() !== cleanUsername.toLowerCase()) return false;
+        const isDel = typeof a.isDeleted === 'function' ? a.isDeleted() : Boolean(a.deletedAt);
+        if (isDel) return false;
+        const isExp = typeof a.isRentalExpired === 'function'
+          ? a.isRentalExpired()
+          : (a.rentalExpiresAt && new Date(a.rentalExpiresAt).getTime() < nowMs);
+        return !isExp;
+      }) || null;
+    } else {
+      activeExisting = await this.accountRepo.findByUsername(cleanUsername, false);
+    }
+
     if (activeExisting) {
       const isExpired = typeof activeExisting.isRentalExpired === 'function'
         ? activeExisting.isRentalExpired()

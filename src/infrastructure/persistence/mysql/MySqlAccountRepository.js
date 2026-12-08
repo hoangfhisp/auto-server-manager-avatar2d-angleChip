@@ -1,7 +1,7 @@
 const IAccountRepository = require('../../../domain/repositories/IAccountRepository');
 const Account = require('../../../domain/entities/Account');
 const { accounts } = require('../../database/drizzleSchema');
-const { eq, asc, isNull, and } = require('drizzle-orm');
+const { eq, asc, isNull, and, or, gt } = require('drizzle-orm');
 const { encrypt, decrypt } = require('../../security/EncryptionService');
 
 /**
@@ -90,6 +90,21 @@ class MySqlAccountRepository extends IAccountRepository {
     return this._mapRowToEntity(row);
   }
 
+  async findActiveByUsername(username, connection = null) {
+    if (!username) return null;
+    const cleanName = String(username).trim();
+    const db = this._getDb(connection);
+    const now = new Date();
+    const [row] = await db.select().from(accounts)
+      .where(and(
+        eq(accounts.username, cleanName),
+        isNull(accounts.deletedAt),
+        or(isNull(accounts.rentalExpiresAt), gt(accounts.rentalExpiresAt, now))
+      ))
+      .limit(1);
+    return this._mapRowToEntity(row);
+  }
+
   async findByFileId(fileId) {
     const db = this._getDb();
     const rows = await db.select().from(accounts)
@@ -117,6 +132,21 @@ class MySqlAccountRepository extends IAccountRepository {
     }
     const [row] = await db.select().from(accounts)
       .where(and(...conditions))
+      .limit(1);
+    return this._mapRowToEntity(row);
+  }
+
+  async findActiveByUsername(username, connection = null) {
+    if (!username) return null;
+    const cleanName = String(username).trim();
+    const db = this._getDb(connection);
+    const now = new Date();
+    const [row] = await db.select().from(accounts)
+      .where(and(
+        eq(accounts.username, cleanName),
+        isNull(accounts.deletedAt),
+        or(isNull(accounts.rentalExpiresAt), gt(accounts.rentalExpiresAt, now))
+      ))
       .limit(1);
     return this._mapRowToEntity(row);
   }

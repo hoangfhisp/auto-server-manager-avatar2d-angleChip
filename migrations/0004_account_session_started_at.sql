@@ -16,3 +16,8 @@ SET @ddl := IF(
 PREPARE stmt FROM @ddl;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
+
+-- Widen accounts.password and proxies.password to VARCHAR(1024) for AES-256-CBC encrypted values
+ALTER TABLE `accounts` MODIFY COLUMN `password` VARCHAR(1024) NOT NULL DEFAULT '';
+ALTER TABLE `proxies` MODIFY COLUMN `password` VARCHAR(1024) NOT NULL DEFAULT '';
+

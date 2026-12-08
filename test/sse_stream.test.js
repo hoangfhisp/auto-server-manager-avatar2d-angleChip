@@ -322,12 +322,8 @@ describe('Server-Sent Events (SSE) Live Stream Test Suite (GET /api/events)', ()
       };
     };
 
-    const config = require('../config');
-    const prevCorsDesc = Object.getOwnPropertyDescriptor(config, 'cors');
-    Object.defineProperty(config, 'cors', {
-      configurable: true,
-      get: () => ({ allowedOrigins: ['https://allowed.example.com'] })
-    });
+    const prevAllowedOrigins = process.env.CORS_ALLOWED_ORIGINS;
+    process.env.CORS_ALLOWED_ORIGINS = 'https://allowed.example.com';
     try {
       const sameHostRes = makeRes();
       const handledSame = corsMiddleware({
@@ -352,9 +348,8 @@ describe('Server-Sent Events (SSE) Live Stream Test Suite (GET /api/events)', ()
       assert.equal(handledForeign, true);
       assert.equal(foreignRes.statusCode, 403);
     } finally {
-      if (prevCorsDesc) {
-        Object.defineProperty(config, 'cors', prevCorsDesc);
-      }
+      if (prevAllowedOrigins === undefined) delete process.env.CORS_ALLOWED_ORIGINS;
+      else process.env.CORS_ALLOWED_ORIGINS = prevAllowedOrigins;
     }
   });
 
