@@ -118,6 +118,7 @@ const accounts = mysqlTable('accounts', {
   diamondSettings: json('diamond_settings'),
   fishSettings: json('fish_settings'),
   sellOreSettings: json('sell_ore_settings'),
+  sessionStartedAt: datetime('session_started_at'),
   deletedAt: datetime('deleted_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().onUpdateNow()

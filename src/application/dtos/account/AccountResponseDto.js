@@ -40,7 +40,15 @@ class AccountResponseDto {
     // Runtime states
     this.isRunning = Boolean(runtimeInfo && runtimeInfo.running);
     this.runningPid = runtimeInfo ? runtimeInfo.pid : null;
-    this.uptimeSeconds = runtimeInfo ? runtimeInfo.uptimeSeconds : 0;
+    const rawSessionTs = runtimeInfo?.sessionStartedAt || (account.sessionStartedAt
+      ? (account.sessionStartedAt.getTime ? account.sessionStartedAt.getTime() : new Date(account.sessionStartedAt).getTime())
+      : null);
+    this.sessionStartedAt = this.isRunning && Number.isFinite(rawSessionTs) ? rawSessionTs : null;
+    this.uptimeSeconds = this.isRunning
+      ? (runtimeInfo && typeof runtimeInfo.uptimeSeconds === 'number'
+        ? runtimeInfo.uptimeSeconds
+        : (this.sessionStartedAt ? Math.max(0, Math.floor((Date.now() - this.sessionStartedAt) / 1000)) : 0))
+      : 0;
     this.accountState = runtimeInfo
       ? (runtimeInfo.accountState || { state: 'online', message: 'Đang Treo Online', isError: false })
       : { state: 'offline', message: 'Đang tắt', isError: false };

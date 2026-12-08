@@ -31,6 +31,7 @@ class AccountMapper {
       rentalExpiresAt: isExistingEntity ? existing.rentalExpiresAt : (dto.rentalExpiresAt || null),
       rentalPlan: isExistingEntity ? existing.rentalPlan : (dto.rentalPlan || null),
       effectivePriceMonth: isExistingEntity ? (existing.effectivePriceMonth || dto.effectivePriceMonth || null) : (dto.effectivePriceMonth || null),
+      sessionStartedAt: isExistingEntity ? existing.sessionStartedAt : (dto.sessionStartedAt || null),
       deletedAt: isExistingEntity ? (existing.deletedAt || dto.deletedAt || null) : (dto.deletedAt || null),
       createdAt: isExistingEntity ? (existing.createdAt || dto.createdAt || null) : (dto.createdAt || null),
       updatedAt: isExistingEntity ? (existing.updatedAt || dto.updatedAt || null) : (dto.updatedAt || null),

@@ -19,6 +19,7 @@ class SingleBotProcess extends EventEmitter {
     this.proxy = proxy;
     this.child = null;
     this.startTime = null;
+    this.sessionStartedAt = null;
     this.lifecycleState = 'IDLE'; // IDLE | STARTING | RUNNING | STOPPING | STOPPED
     this.restartAttempts = 0;
     this.isManualStop = false;
@@ -233,7 +234,7 @@ class SingleBotProcess extends EventEmitter {
       args.push(`-Davatar.sellOreSettingsB64=${b64}`);
     }
 
-    const safeAppId = `avatar_${this.account.username || this.account.id}_${this.fileProfile ? this.fileProfile.id : 'def'}`;
+    const safeAppId = String(this.account.appId || this.account.id).replace(/[^a-zA-Z0-9_-]/g, '_');
     args.push(`-Davatar.appId=${safeAppId}`);
 
     // CHỈ khôi phục auto nếu auto ĐANG THỰC SỰ CHẠY và CHƯA HOÀN THÀNH
@@ -368,6 +369,9 @@ class SingleBotProcess extends EventEmitter {
 
       this.child = child;
       this.startTime = Date.now();
+      if (!this.sessionStartedAt) {
+        this.sessionStartedAt = this.startTime;
+      }
       this.lifecycleState = 'RUNNING';
       const pid = child.pid;
       this.emitLog('info', `✅ [${this.account.username}] Bot đang chạy (PID: ${pid})`);
@@ -438,9 +442,13 @@ class SingleBotProcess extends EventEmitter {
         this.child = null;
         this.startTime = null;
         this.lifecycleState = 'STOPPED';
-        this.emit('stopped', { accountId: this.account.id, code, wasManual, isTargetReached });
+        const willAutoRestart = Boolean(!wasManual && !isTargetReached && !isPermanentError && this.globalConfig.autoRestart);
+        if (!willAutoRestart) {
+          this.sessionStartedAt = null;
+        }
+        this.emit('stopped', { accountId: this.account.id, code, wasManual, isTargetReached, isPermanentError });
 
-        if (!wasManual && !isTargetReached && !isPermanentError && this.globalConfig.autoRestart) {
+        if (willAutoRestart) {
           this.scheduleRestart(javaBin);
         }
       });
@@ -713,6 +721,9 @@ class SingleBotProcess extends EventEmitter {
 
   stop(preserveTargetState = false) {
     this.isManualStop = true;
+    if (!preserveTargetState) {
+      this.sessionStartedAt = null;
+    }
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
@@ -777,9 +788,10 @@ class SingleBotProcess extends EventEmitter {
 
   getStatus() {
     const isRunning = Boolean(this.child && !this.child.killed && this.child.exitCode === null && this.lifecycleState === 'RUNNING');
+    const sessionAnchor = this.sessionStartedAt || this.startTime;
     let uptimeSeconds = 0;
-    if (isRunning && this.startTime) {
-      uptimeSeconds = Math.floor((Date.now() - this.startTime) / 1000);
+    if (isRunning && sessionAnchor) {
+      uptimeSeconds = Math.max(0, Math.floor((Date.now() - sessionAnchor) / 1000));
     }
 
     return {
@@ -791,6 +803,7 @@ class SingleBotProcess extends EventEmitter {
       fileId: this.account.fileId,
       running: isRunning,
       pid: this.child ? this.child.pid : null,
+      sessionStartedAt: isRunning ? sessionAnchor : null,
       startTime: this.startTime,
       uptimeSeconds,
       restartAttempts: this.restartAttempts,

@@ -58,44 +58,19 @@ class RentSlotUseCase {
       throw new BadRequestException('Tên tài khoản game không được để trống!');
     }
 
-    // 1. Kiểm tra tài khoản trong hệ thống (bao gồm cả tài khoản đã xóa mềm)
-    const existing = await this.accountRepo.findByUsername(cleanUsername, true);
-    let isReactivation = false;
-    let isTransferToNewUser = false;
-
-    if (existing) {
-      const isDeleted = typeof existing.isDeleted === 'function' ? existing.isDeleted() : Boolean(existing.deletedAt);
-      const isExpired = typeof existing.isRentalExpired === 'function' ? existing.isRentalExpired() : (existing.rentalExpiresAt && new Date(existing.rentalExpiresAt).getTime() < Date.now());
-      const daysExpired = typeof existing.getDaysExpired === 'function' ? existing.getDaysExpired() : (isExpired ? Math.floor((Date.now() - new Date(existing.rentalExpiresAt).getTime()) / (24 * 3600 * 1000)) : 0);
-
-      // TRƯỜNG HỢP 1: Nick đang hoạt động (chưa xóa) và VẪN CÒN HẠN
-      if (!isDeleted && !isExpired) {
-        if (existing.userId === userId) {
+    // 1. Kiểm tra xem nick game có đang được treo/thuê hoạt động ở slot khác không
+    const activeExisting = await this.accountRepo.findByUsername(cleanUsername, false);
+    if (activeExisting) {
+      const isExpired = typeof activeExisting.isRentalExpired === 'function'
+        ? activeExisting.isRentalExpired()
+        : (activeExisting.rentalExpiresAt && new Date(activeExisting.rentalExpiresAt).getTime() < Date.now());
+      if (!isExpired) {
+        if (activeExisting.userId === userId) {
           throw new BadRequestException(
             `Tài khoản bot [${cleanUsername}] đang hoạt động bình thường trên hệ thống. Vui lòng vào danh sách tài khoản để bấm "Gia hạn" thay vì thuê mới!`
           );
-        } else {
-          throw new BadRequestException(`Tài khoản game [${cleanUsername}] đang có người khác thuê và đang hoạt động!`);
         }
-      }
-
-      // TRƯỜNG HỢP 2: Nick chưa bấm xóa nhưng mới hết hạn DƯỚI 3 NGÀY (Thời gian ân hạn)
-      if (!isDeleted && isExpired && daysExpired < 3) {
-        if (existing.userId !== userId) {
-          throw new BadRequestException(
-            `Tài khoản [${cleanUsername}] đang trong 3 ngày chờ chủ cũ gia hạn. Nếu bạn là chủ mới của nick, vui lòng nhắn chủ cũ bấm "Xóa nick" trên web để thuê ngay!`
-          );
-        }
-        isReactivation = true;
-      }
-
-      // TRƯỜNG HỢP 3: Nick ĐÃ BẤM XÓA HOẶC ĐÃ HẾT HẠN >= 3 NGÀY
-      if (isDeleted || (isExpired && daysExpired >= 3)) {
-        if (existing.userId === userId) {
-          isReactivation = true;
-        } else {
-          isTransferToNewUser = true;
-        }
+        throw new BadRequestException(`Tài khoản game [${cleanUsername}] đang có người khác thuê và đang hoạt động!`);
       }
     }
 
@@ -157,7 +132,7 @@ class RentSlotUseCase {
     // =========================================================================
     let allocation = null;
     try {
-      const targetServerId = (serverId !== null && serverId !== undefined) ? parseInt(serverId, 10) : (existing ? existing.serverId : null);
+      const targetServerId = (serverId !== null && serverId !== undefined) ? parseInt(serverId, 10) : null;
       allocation = await this.allocationEngine.allocateResources(planKey, months, targetServerId);
     } catch (allocErr) {
       console.error('❌ [RentSlotUseCase] Cấp phát Proxy/File thất bại:', allocErr.message);
@@ -176,60 +151,22 @@ class RentSlotUseCase {
     const expiresAt = new Date(now + months * 30 * 24 * 60 * 60 * 1000);
     const newEffectivePriceMonth = Math.round(finalPrice / months);
 
-    let accountResult = null;
-    if (isReactivation && existing) {
-      existing.deletedAt = null;
-      existing.userId = userId;
-      existing.rentalPlan = planKey;
-      existing.rentalExpiresAt = expiresAt;
-      existing.effectivePriceMonth = newEffectivePriceMonth;
-      existing.proxyId = allocation.proxyId;
-      if (allocation.fileId) existing.fileId = allocation.fileId;
-      if (allocation.serverId !== undefined) existing.serverId = allocation.serverId;
-      if (allocation.serverName) existing.serverName = allocation.serverName;
-      if (password) existing.password = password;
-      if (note) existing.note = note;
-      existing.createdAt = new Date(now);
-      existing.updatedAt = new Date(now);
-      accountResult = existing;
-    } else if (isTransferToNewUser && existing) {
-      existing.userId = userId;
-      existing.deletedAt = null;
-      existing.password = password || '';
-      existing.rentalPlan = planKey;
-      existing.rentalExpiresAt = expiresAt;
-      existing.effectivePriceMonth = newEffectivePriceMonth;
-      existing.proxyId = allocation.proxyId;
-      if (allocation.fileId) existing.fileId = allocation.fileId;
-      if (allocation.serverId !== undefined) existing.serverId = allocation.serverId;
-      if (allocation.serverName) existing.serverName = allocation.serverName;
-      existing.createdAt = new Date(now);
-      existing.updatedAt = new Date(now);
-      existing.resetBotConfigurations();
-      if (note) existing.note = note;
-      accountResult = existing;
-    } else {
-      accountResult = new Account({
-        userId,
-        username: cleanUsername,
-        password: password || '',
-        serverId: allocation.serverId,
-        serverName: allocation.serverName,
-        fileId: allocation.fileId,
-        proxyId: allocation.proxyId,
-        note: note || `Thuê gói ${planConfig.name} (${months}T)`,
-        rentalExpiresAt: expiresAt,
-        rentalPlan: planKey,
-        effectivePriceMonth: newEffectivePriceMonth,
-        isEmergencySlot: false
-      });
-    }
+    const accountResult = new Account({
+      userId,
+      username: cleanUsername,
+      password: password || '',
+      serverId: allocation.serverId,
+      serverName: allocation.serverName,
+      fileId: allocation.fileId,
+      proxyId: allocation.proxyId,
+      note: note || `Thuê gói ${planConfig.name} (${months}T)`,
+      rentalExpiresAt: expiresAt,
+      rentalPlan: planKey,
+      effectivePriceMonth: newEffectivePriceMonth,
+      isEmergencySlot: false
+    });
 
-    const txDescription = isReactivation
-      ? `Khôi phục/Thuê lại bot ${planConfig.name} (${months} tháng) cho nick [${cleanUsername}]`
-      : (isTransferToNewUser
-        ? `Chuyển chủ & Thuê mới bot ${planConfig.name} (${months} tháng) cho nick [${cleanUsername}]`
-        : `Thuê bot ${planConfig.name} (${months} tháng) cho nick [${cleanUsername}]`);
+    const txDescription = `Thuê bot ${planConfig.name} (${months} tháng) cho nick [${cleanUsername}]`;
 
     // =========================================================================
     // BƯỚC 2: THỰC THI ACID DATABASE TRANSACTION (HOẶC FALLBACK COMPENSATING)
@@ -330,25 +267,12 @@ class RentSlotUseCase {
       }
     }
 
-    // =========================================================================
-    // BƯỚC 3: POST-COMMIT SIDE EFFECTS (Dừng bot cũ & Dọn RMS khi sang tên)
-    // =========================================================================
-    if (isTransferToNewUser && existing) {
-      if (this.multiBotManager) {
-        try { await this.multiBotManager.stopAccount(existing.id); } catch (e) {}
-      }
-      try {
-        const allAccounts = await this.accountRepo.findAll();
-        RmsWriter.cleanAccountRmsDirs(existing, allAccounts);
-      } catch (e) {}
-    }
-
     return {
       account: accountResult.toPublicJson(),
       transaction: savedTx.toPublicJson(),
       remainingBalance: balanceAfter,
-      isReactivated: isReactivation,
-      isTransferred: isTransferToNewUser,
+      isReactivated: false,
+      isTransferred: false,
       pricing: {
         subtotal,
         durationDiscountPercent,

@@ -109,6 +109,7 @@ const TABLES = {
       diamond_settings: { type: 'JSON', null: true },
       fish_settings: { type: 'JSON', null: true },
       sell_ore_settings: { type: 'JSON', null: true },
+      session_started_at: { type: 'DATETIME', null: true },
       deleted_at: { type: 'DATETIME', null: true },
       created_at: { type: 'TIMESTAMP', notNull: true, default: 'CURRENT_TIMESTAMP' },
       updated_at: { type: 'TIMESTAMP', default: 'CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP' }

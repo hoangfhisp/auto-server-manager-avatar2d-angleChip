@@ -30,6 +30,8 @@ class Account {
     rentalPlan = null,
     effectivePriceMonth = null,
     effective_price_month = null,
+    sessionStartedAt = null,
+    session_started_at = null,
     deletedAt = null,
     deleted_at = null,
     createdAt = null,
@@ -48,7 +50,7 @@ class Account {
     this.note = (note || '').trim();
     this.ipSlot = Math.max(1, parseInt(ipSlot || 1, 10));
     this.isEmergencySlot = Boolean(isEmergencySlot);
-    this.appId = appId || `avatar_${this.username || this.id}`;
+    this.appId = appId || this.id;
     this.targetCoins = parseInt(targetCoins || 0, 10);
     this.upDays = parseInt(upDays || 0, 10);
     this.pendingReset = Boolean(pendingReset);
@@ -58,6 +60,8 @@ class Account {
     this.effectivePriceMonth = rawPrice !== null && rawPrice !== undefined ? parseInt(rawPrice, 10) : null;
     const rawDeletedAt = deletedAt || deleted_at;
     this.deletedAt = rawDeletedAt ? new Date(rawDeletedAt) : null;
+    const rawSessionStartedAt = sessionStartedAt || session_started_at;
+    this.sessionStartedAt = rawSessionStartedAt ? new Date(rawSessionStartedAt) : null;
     const rawCreatedAt = createdAt || created_at;
     this.createdAt = rawCreatedAt ? new Date(rawCreatedAt) : new Date();
     const rawUpdatedAt = updatedAt || updated_at;

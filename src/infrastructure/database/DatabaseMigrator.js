@@ -1,5 +1,5 @@
 const { TABLES } = require('./CodeFirstSchema');
-const { hashPassword } = require('../security/EncryptionService');
+const { hashPassword, encrypt } = require('../security/EncryptionService');
 
 /**
  * DatabaseMigrator (Infrastructure Layer - Database)
@@ -386,7 +386,7 @@ class DatabaseMigrator {
               a.proxyId || null,
               a.note || '',
               a.ipSlot || 1,
-              a.appId || `avatar_${a.username}`,
+              a.appId || a.id,
               a.targetCoins || 0,
               a.upDays || 0,
               a.pendingReset ? 1 : 0,
@@ -511,6 +511,26 @@ class DatabaseMigrator {
       }
     } catch (seedErr) {
       console.warn('⚠️ [Code-First Migrator] Cảnh báo khi seed dữ liệu ban đầu:', seedErr.message);
+    }
+
+    await this._encryptLegacyPlaintextPasswords(pool);
+  }
+
+  static async _encryptLegacyPlaintextPasswords(pool) {
+    for (const table of ['accounts', 'proxies']) {
+      try {
+        const [rows] = await pool.query(
+          `SELECT id, password FROM ${table} WHERE password IS NOT NULL AND password <> '' AND password NOT LIKE 'enc:%'`
+        );
+        if (rows.length > 0) {
+          for (const r of rows) {
+            await pool.query(`UPDATE ${table} SET password = ? WHERE id = ?`, [encrypt(r.password), r.id]);
+          }
+          console.log(`  🔐 [Security] Đã mã hóa AES-256 cho ${rows.length} mật khẩu cũ trong bảng [${table}].`);
+        }
+      } catch (err) {
+        console.warn(`⚠️ [Code-First Migrator] Cảnh báo mã hóa mật khẩu bảng [${table}]:`, err.message);
+      }
     }
   }
 }

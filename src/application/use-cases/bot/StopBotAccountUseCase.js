@@ -42,6 +42,12 @@ class StopBotAccountUseCase {
       stopped = true;
     }
 
+    if (this.accountRepo && typeof this.accountRepo.updateSessionStartedAt === 'function') {
+      try {
+        await this.accountRepo.updateSessionStartedAt(accountId, null);
+      } catch (e) {}
+    }
+
     await this.multiBotManager.persistRunningState();
     if (typeof this.multiBotManager.persistAutoState === 'function') {
       await this.multiBotManager.persistAutoState(accountId, null);

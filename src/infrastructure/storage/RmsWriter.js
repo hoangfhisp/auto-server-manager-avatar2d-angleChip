@@ -50,13 +50,19 @@ class RmsWriter {
 
   static getSuiteDirs(account, fileId = 'file_1') {
     const fId = account.fileId || fileId || 'file_1';
-    const cleanUser = String(account.username || account.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const rawId = account.appId || account.id;
+    const safeId = rawId ? String(rawId).replace(/[^a-zA-Z0-9_-]/g, '_') : '';
     const dirs = new Set();
 
-    dirs.add(path.join(process.cwd(), '.microemulator', `suite-avatar_${cleanUser}_${fId}`));
-    dirs.add(path.join(process.cwd(), '.microemulator', `suite-avatar_${cleanUser}`));
-    if (account.appId) {
-      dirs.add(path.join(process.cwd(), '.microemulator', `suite-${account.appId.replace(/[^a-zA-Z0-9_-]/g, '_')}`));
+    if (safeId) {
+      dirs.add(path.join(process.cwd(), '.microemulator', `suite-${safeId}`));
+    }
+    if (account.username) {
+      const cleanUser = String(account.username).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const legacyDir1 = path.join(process.cwd(), '.microemulator', `suite-avatar_${cleanUser}_${fId}`);
+      const legacyDir2 = path.join(process.cwd(), '.microemulator', `suite-avatar_${cleanUser}`);
+      if (fs.existsSync(legacyDir1)) dirs.add(legacyDir1);
+      if (fs.existsSync(legacyDir2)) dirs.add(legacyDir2);
     }
     return Array.from(dirs);
   }
@@ -68,18 +74,30 @@ class RmsWriter {
    */
   static cleanAccountRmsDirs(account, otherActiveAccounts = []) {
     if (!account) return;
-    const rawUsername = account.username ? String(account.username).trim() : '';
-    if (!rawUsername) {
-      // Slot trống hoặc không có tên nick -> Tuyệt đối không thực thi xóa để tránh xóa nhầm thư mục gốc
-      return;
+    const baseDir = path.join(process.cwd(), '.microemulator');
+    if (!fs.existsSync(baseDir)) return;
+
+    const rawId = account.appId || account.id;
+    const safeId = rawId ? String(rawId).replace(/[^a-zA-Z0-9_-]/g, '_') : '';
+    if (safeId && safeId !== '_' && safeId.toLowerCase() !== 'main' && safeId.toLowerCase() !== 'default') {
+      const idDir = path.join(baseDir, `suite-${safeId}`);
+      if (fs.existsSync(idDir)) {
+        try {
+          fs.rmSync(idDir, { recursive: true, force: true });
+          console.log(`[RmsCleaner] Đã xóa triệt để thư mục RMS: ${idDir}`);
+        } catch (err) {
+          console.warn(`[RmsCleaner] Không thể xóa ${idDir}:`, err.message);
+        }
+      }
     }
+
+    const rawUsername = account.username ? String(account.username).trim() : '';
+    if (!rawUsername) return;
     const cleanUser = rawUsername.replace(/[^a-zA-Z0-9_-]/g, '_');
     if (!cleanUser || cleanUser === '_' || cleanUser.toLowerCase() === 'main') {
       return;
     }
 
-    // BẢO VỆ TUYỆT ĐỐI THEO MÔ HÌNH SLOT THUẦN TÚY:
-    // Nếu có Slot khác trong hệ thống đang sở hữu hoặc chạy chung nick game này, KHÔNG ĐƯỢC XÓA thư mục RMS
     if (Array.isArray(otherActiveAccounts) && otherActiveAccounts.length > 0) {
       const isStillUsed = otherActiveAccounts.some(a =>
         a && a.id !== account.id &&
@@ -88,27 +106,21 @@ class RmsWriter {
         a.username.trim().toLowerCase() === rawUsername.toLowerCase()
       );
       if (isStillUsed) {
-        console.log(`[RmsCleaner] Bỏ qua xóa RMS cho nick [${rawUsername}] vì vẫn còn Slot khác đang sử dụng.`);
         return;
       }
     }
-
-    const baseDir = path.join(process.cwd(), '.microemulator');
-    if (!fs.existsSync(baseDir)) return;
 
     try {
       const entries = fs.readdirSync(baseDir, { withFileTypes: true });
       const targetPrefix = `suite-avatar_${cleanUser}`;
       for (const entry of entries) {
-        if (entry.isDirectory()) {
-          if (entry.name === targetPrefix || entry.name.startsWith(`${targetPrefix}_`)) {
-            const dirPath = path.join(baseDir, entry.name);
-            try {
-              fs.rmSync(dirPath, { recursive: true, force: true });
-              console.log(`[RmsCleaner] Đã xóa triệt để thư mục RMS: ${dirPath}`);
-            } catch (err) {
-              console.warn(`[RmsCleaner] Không thể xóa ${dirPath}:`, err.message);
-            }
+        if (entry.isDirectory() && (entry.name === targetPrefix || entry.name.startsWith(`${targetPrefix}_`))) {
+          const dirPath = path.join(baseDir, entry.name);
+          try {
+            fs.rmSync(dirPath, { recursive: true, force: true });
+            console.log(`[RmsCleaner] Đã xóa triệt để thư mục RMS: ${dirPath}`);
+          } catch (err) {
+            console.warn(`[RmsCleaner] Không thể xóa ${dirPath}:`, err.message);
           }
         }
       }
@@ -125,20 +137,35 @@ class RmsWriter {
     const baseDir = path.join(process.cwd(), '.microemulator');
     if (!fs.existsSync(baseDir)) return;
 
-    const validUsernames = new Set(
-      (existingAccounts || []).map(a => String(a.username || a.id).replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase())
-    );
+    const validIds = new Set();
+    const validUsernames = new Set();
+    for (const a of (existingAccounts || [])) {
+      if (!a) continue;
+      if (a.id) validIds.add(String(a.id).replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase());
+      if (a.appId) validIds.add(String(a.appId).replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase());
+      if (a.username || a.id) validUsernames.add(String(a.username || a.id).replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase());
+    }
+
+    const uuidSuiteRegex = /^suite-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
     try {
       const entries = fs.readdirSync(baseDir, { withFileTypes: true });
       for (const entry of entries) {
-        if (entry.isDirectory() && entry.name.startsWith('suite-avatar_')) {
-          // Extract username part from suite-avatar_<username> or suite-avatar_<username>_<fileId>
+        if (!entry.isDirectory()) continue;
+        const uuidMatch = entry.name.match(uuidSuiteRegex);
+        if (uuidMatch) {
+          if (!validIds.has(uuidMatch[1].toLowerCase())) {
+            try {
+              fs.rmSync(path.join(baseDir, entry.name), { recursive: true, force: true });
+              console.log(`[RmsCleaner] Đã dọn dẹp thư mục mồ côi (Orphan RMS): ${entry.name}`);
+            } catch (e) {}
+          }
+          continue;
+        }
+        if (entry.name.startsWith('suite-avatar_')) {
           const remainder = entry.name.replace(/^suite-avatar_/, '');
           const parts = remainder.split('_');
           const guessedUser = parts[0]?.toLowerCase();
-
-          // Don't delete suite-avatar_main or valid existing accounts
           if (guessedUser === 'main') continue;
 
           let isAlive = false;
@@ -148,12 +175,10 @@ class RmsWriter {
               break;
             }
           }
-
           if (!isAlive) {
-            const orphanDir = path.join(baseDir, entry.name);
             try {
-              fs.rmSync(orphanDir, { recursive: true, force: true });
-              console.log(`[RmsCleaner] Đã dọn dẹp thư mục mồ côi (Orphan RMS): ${orphanDir}`);
+              fs.rmSync(path.join(baseDir, entry.name), { recursive: true, force: true });
+              console.log(`[RmsCleaner] Đã dọn dẹp thư mục mồ côi (Orphan RMS): ${entry.name}`);
             } catch (e) {}
           }
         }

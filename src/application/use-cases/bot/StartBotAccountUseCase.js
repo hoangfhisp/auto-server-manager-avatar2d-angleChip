@@ -166,6 +166,15 @@ class StartBotAccountUseCase {
 
     // 8. Instantiate SingleBotProcess with injected Proxy entity
     const botProcess = new SingleBotProcess(account, fileProfile, config, proxy);
+    const rawSessionStartedAt = (options && options.restoreSessionStartedAt)
+      ? Number(options.restoreSessionStartedAt)
+      : ((options && options.isServerRestore && account.sessionStartedAt)
+        ? new Date(account.sessionStartedAt).getTime()
+        : Date.now());
+    const sessionStartedAtMs = Number.isFinite(rawSessionStartedAt) && rawSessionStartedAt > 0
+      ? rawSessionStartedAt
+      : Date.now();
+    botProcess.sessionStartedAt = sessionStartedAtMs;
     if (options && options.restoreAutoType) {
       botProcess.autoState = {
         isRunning: true,
@@ -226,10 +235,13 @@ class StartBotAccountUseCase {
       console.warn(`[StartBotAccountUseCase] Bot process error event [${accountId}]:`, errData);
     });
 
-    botProcess.on('stopped', async ({ accountId: stoppedId, wasManual, isTargetReached }) => {
+    botProcess.on('stopped', async ({ accountId: stoppedId, wasManual, isTargetReached, isPermanentError }) => {
       this.multiBotManager.processRegistry.unregister(stoppedId);
-      if (wasManual || isTargetReached) {
+      if (wasManual || isTargetReached || isPermanentError) {
         this.multiBotManager.runningBots.delete(stoppedId);
+        if (this.accountRepo && typeof this.accountRepo.updateSessionStartedAt === 'function') {
+          this.accountRepo.updateSessionStartedAt(stoppedId, null).catch(() => {});
+        }
         await this.multiBotManager.persistRunningState();
       }
       const runningCount = (await this.multiBotManager.getRunningAccounts()).length;
@@ -270,12 +282,16 @@ class StartBotAccountUseCase {
           fileId: fileId,
           pid: botProcess.child.pid,
           startTime: botProcess.startTime || Date.now(),
+          sessionStartedAt: sessionStartedAtMs,
           stats: botProcess.playerStats,
           accountState: botProcess.accountState,
           autoState: botProcess.autoState,
           eventState: botProcess.eventState || null
         });
 
+        if (this.accountRepo && typeof this.accountRepo.updateSessionStartedAt === 'function') {
+          this.accountRepo.updateSessionStartedAt(accountId, new Date(sessionStartedAtMs)).catch(() => {});
+        }
         await this.multiBotManager.persistRunningState();
         const runningCount = (await this.multiBotManager.getRunningAccounts()).length;
         this.sseEventBus.broadcast('bot-status-changed', {
