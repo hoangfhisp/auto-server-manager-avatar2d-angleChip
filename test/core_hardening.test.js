@@ -396,7 +396,7 @@ describe('Core Hardening & Reliability Tests', () => {
           await mgr.resumePreviousRunningBots();
           assert.strictEqual(killedPid, 999999);
           assert.strictEqual(unregistered, true);
-          assert.deepStrictEqual(startedWith, { id: 'acc-orphan', opts: { restoreAutoType: 'diamond' } });
+          assert.deepStrictEqual(startedWith, { id: 'acc-orphan', opts: { restoreAutoType: 'diamond', isServerRestore: true } });
         } finally {
           ProcessRegistry.killPid = origKill;
           ProcessRegistry.isPidAlive = origAlive;
@@ -468,6 +468,7 @@ describe('Core Hardening & Reliability Tests', () => {
 
       assert.match(launcherSrc, /\[KHÔI PHỤC AUTO\]/);
       assert.doesNotMatch(launcherSrc, /Đã chạy lại .* thành công!/);
+      assert.match(launcherSrc, /if \(isCurrentlyOnline && connected && inWorld\) \{[\s\S]*?persistentAutoHolder\[0\] = null;[\s\S]*?\\"status\\":\\"finished\\"/);
       assert.match(modalBaseSrc, /__modalScrollLock/);
       assert.match(dialogModalSrc, /__modalScrollLock/);
       assert.match(modalsCss, /modal-scroll-locked/);
@@ -581,6 +582,98 @@ describe('Core Hardening & Reliability Tests', () => {
       } finally {
         ProcessRegistry.isPidAlive = origIsAlive;
       }
+    });
+  });
+
+  describe('SLOT-INDEPENDENT & ENCRYPTION: New slot per rental, appId=account.id, AES-256 DB passwords', () => {
+    it('Account defaults appId to account.id without avatar_ prefix and SingleBotProcess uses it', () => {
+      const Account = require('../src/domain/entities/Account');
+      const acc = new Account({ id: 'slot-uuid-123', username: 'player1' });
+      assert.strictEqual(acc.appId, 'slot-uuid-123');
+
+      const bot = new SingleBotProcess(acc, { id: 'f1', gameJar: 'Avatar_ChipMix_Full_build13.jar' }, { maxMemoryMb: 64 });
+      const args = bot.buildArgs('java');
+      assert.ok(args.includes('-Davatar.appId=slot-uuid-123'));
+    });
+
+    it('MySqlAccountRepository and MySqlProxyRepository encrypt passwords on save and decrypt on read', async () => {
+      const MySqlAccountRepository = require('../src/infrastructure/persistence/mysql/MySqlAccountRepository');
+      const MySqlProxyRepository = require('../src/infrastructure/persistence/mysql/MySqlProxyRepository');
+      const { defaultEncryption } = require('../src/infrastructure/security/EncryptionService');
+
+      let savedAccValues = null;
+      const fakeAccDb = {
+        insert: () => ({
+          values: (v) => {
+            savedAccValues = v;
+            return { onDuplicateKeyUpdate: async () => {} };
+          }
+        })
+      };
+      const accRepo = new MySqlAccountRepository(null, { getDb: () => fakeAccDb });
+      await accRepo.save({ id: 'acc-enc-1', username: 'user_enc', password: 'secret_game_password' });
+      assert.ok(savedAccValues.password.startsWith('enc:'), 'Account password must be AES-256 encrypted');
+      assert.notStrictEqual(savedAccValues.password, 'secret_game_password');
+      const mappedAcc = accRepo._mapRowToEntity({ ...savedAccValues });
+      assert.strictEqual(mappedAcc.password, 'secret_game_password');
+
+      let savedProxyValues = null;
+      const fakeProxyDb = {
+        insert: () => ({
+          values: (v) => {
+            savedProxyValues = v;
+            return { onDuplicateKeyUpdate: async () => {} };
+          }
+        })
+      };
+      const proxyRepo = new MySqlProxyRepository(null, { getDb: () => fakeProxyDb });
+      await proxyRepo.save({ id: 'prx-enc-1', name: 'P1', host: '1.2.3.4', port: 1080, username: 'puser', password: 'secret_proxy_password' });
+      assert.ok(savedProxyValues.password.startsWith('enc:'), 'Proxy password must be AES-256 encrypted');
+      assert.notStrictEqual(savedProxyValues.password, 'secret_proxy_password');
+      const mappedProxy = proxyRepo._mapRowToEntity({ ...savedProxyValues });
+      assert.strictEqual(mappedProxy.password, 'secret_proxy_password');
+    });
+  });
+
+  describe('SESSION-UPTIME-001: Persistent sessionStartedAt & Stop button live uptime', () => {
+    it('SingleBotProcess preserves sessionStartedAt across reconnects and clears on manual stop', () => {
+      const bot = new SingleBotProcess({ id: 'acc-uptime', username: 'u_uptime' });
+      bot.sessionStartedAt = 1700000000000;
+      bot.stop(true);
+      assert.strictEqual(bot.sessionStartedAt, 1700000000000);
+      bot.stop(false);
+      assert.strictEqual(bot.sessionStartedAt, null);
+    });
+
+    it('AccountResponseDto exposes sessionStartedAt and uptimeSeconds only when running', () => {
+      const AccountResponseDto = require('../src/application/dtos/account/AccountResponseDto');
+      const startedTs = Date.now() - 125000;
+      const runningDto = new AccountResponseDto(
+        { id: 'a1', username: 'u1', sessionStartedAt: new Date(startedTs) },
+        { running: true, pid: 123, uptimeSeconds: 125, sessionStartedAt: startedTs }
+      );
+      assert.strictEqual(runningDto.sessionStartedAt, startedTs);
+      assert.strictEqual(runningDto.uptimeSeconds, 125);
+
+      const stoppedDto = new AccountResponseDto(
+        { id: 'a1', username: 'u1', sessionStartedAt: new Date(startedTs) },
+        { running: false, pid: null, uptimeSeconds: 0 }
+      );
+      assert.strictEqual(stoppedDto.sessionStartedAt, null);
+      assert.strictEqual(stoppedDto.uptimeSeconds, 0);
+    });
+
+    it('AccountActions renders live uptime counter on btn-stop-uptime instead of static Dừng text', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const actionsSrc = fs.readFileSync(
+        path.join(path.resolve(__dirname, '..'), 'public/src/components/account/AccountActions.jsx'),
+        'utf8'
+      );
+      assert.match(actionsSrc, /btn-stop-uptime/);
+      assert.match(actionsSrc, /formatSessionUptime/);
+      assert.match(actionsSrc, /useSharedClock/);
+      assert.doesNotMatch(actionsSrc, />\s*Dừng\s*<\/button>/);
     });
   });
 
