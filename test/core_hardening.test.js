@@ -759,6 +759,58 @@ describe('Core Hardening & Reliability Tests', () => {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
     });
+
+    it('DatabaseMigrator instance methods _encryptLegacyPlaintextPasswords and _migrateLegacyAccountAppIds run cleanly', async () => {
+      const fs = require('fs');
+      const path = require('path');
+      const DatabaseMigrator = require('../src/infrastructure/database/DatabaseMigrator');
+      const { encrypt } = require('../src/infrastructure/security/EncryptionService');
+      const microEmuRoot = path.join(process.cwd(), '.microemulator');
+      const legacyDir = path.join(microEmuRoot, 'suite-avatar_migrator_legacy_test_file_1');
+      const newDir = path.join(microEmuRoot, 'suite-acc-migrator-test-1');
+      try {
+        fs.mkdirSync(legacyDir, { recursive: true });
+        fs.writeFileSync(path.join(legacyDir, 'save.rs'), 'legacy-data');
+
+        const executedUpdates = [];
+        const fakePool = {
+          query: async (sql, params) => {
+            if (sql.includes('FROM accounts') && sql.includes('password')) {
+              return [[{ id: 'acc-migrator-test-1', password: 'plain_password' }]];
+            }
+            if (sql.includes('FROM accounts') && sql.includes('app_id')) {
+              return [[{ id: 'acc-migrator-test-1', username: 'migrator_legacy_test', file_id: 'file_1', app_id: 'avatar_migrator_legacy_test_file_1' }]];
+            }
+            if (sql.includes('FROM proxy_accounts')) {
+              return [[{ id: 'px-1', password: encrypt('already_enc') }]];
+            }
+            if (sql.startsWith('UPDATE')) {
+              executedUpdates.push({ sql, params });
+              return [{ affectedRows: 1 }];
+            }
+            return [[]];
+          }
+        };
+
+        const migrator = new DatabaseMigrator(null);
+        await migrator._encryptLegacyPlaintextPasswords(fakePool);
+        await migrator._migrateLegacyAccountAppIds(fakePool);
+
+        const pwdUpdate = executedUpdates.find((u) => u.sql.includes('UPDATE accounts SET password'));
+        assert.ok(pwdUpdate, 'Should update plaintext account password');
+        assert.strictEqual(pwdUpdate.params[0].startsWith('enc:'), true);
+
+        const appIdUpdate = executedUpdates.find((u) => u.sql.includes('UPDATE accounts SET app_id'));
+        assert.ok(appIdUpdate, 'Should update legacy app_id to account.id');
+        assert.strictEqual(appIdUpdate.params[0], 'acc-migrator-test-1');
+
+        assert.strictEqual(fs.existsSync(path.join(newDir, 'save.rs')), true);
+        assert.strictEqual(fs.existsSync(legacyDir), false);
+      } finally {
+        fs.rmSync(legacyDir, { recursive: true, force: true });
+        fs.rmSync(newDir, { recursive: true, force: true });
+      }
+    });
   });
 
 });
