@@ -514,6 +514,32 @@ class DatabaseMigrator {
     }
 
     await this._encryptLegacyPlaintextPasswords(pool);
+    await this._migrateLegacyAccountAppIds(pool);
+  }
+
+  static async _migrateLegacyAccountAppIds(pool) {
+    try {
+      const RmsWriter = require('../storage/RmsWriter');
+      const [rows] = await pool.query(
+        `SELECT id, username, file_id, app_id FROM accounts
+         WHERE deleted_at IS NULL
+           AND (rental_expires_at IS NULL OR rental_expires_at > NOW())
+           AND app_id LIKE 'avatar_%'`
+      );
+      if (rows.length > 0) {
+        for (const r of rows) {
+          RmsWriter.migrateLegacySuiteIfNeeded(
+            { id: r.id, username: r.username, fileId: r.file_id, appId: r.app_id },
+            r.file_id || 'file_1',
+            { targetAppId: r.id }
+          );
+          await pool.query(`UPDATE accounts SET app_id = ? WHERE id = ?`, [r.id, r.id]);
+        }
+        console.log(`  🔄 [Migration] Đã chuyển đổi app_id & RMS sang UUID cho ${rows.length} tài khoản cũ.`);
+      }
+    } catch (err) {
+      console.warn('⚠️ [Code-First Migrator] Cảnh báo chuyển đổi legacy app_id:', err.message);
+    }
   }
 
   static async _encryptLegacyPlaintextPasswords(pool) {

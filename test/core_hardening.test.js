@@ -702,24 +702,38 @@ describe('Core Hardening & Reliability Tests', () => {
       );
     });
 
-    it('RmsWriter.migrateLegacySuiteIfNeeded copies .rs files into suite-<account.id> and inspectRms reads it', () => {
+    it('RmsWriter.migrateLegacySuiteIfNeeded moves .rs files only for legacy accounts and never for fresh rentals', () => {
       const fs = require('fs');
       const path = require('path');
       const RmsWriter = require('../src/infrastructure/storage/RmsWriter');
-      const acc = { id: `mig-${Date.now()}`, username: `leg_${Date.now()}`, fileId: 'file_1' };
-      const legacyDir = path.join(process.cwd(), '.microemulator', `suite-avatar_${acc.username}_file_1`);
-      const newDir = path.join(process.cwd(), '.microemulator', `suite-${acc.id}`);
+
+      // 1. Fresh rental (appId === account.id, no avatar_ prefix) must NOT inherit leftover username folder
+      const freshAcc = { id: `fresh-${Date.now()}`, appId: `fresh-${Date.now()}`, username: `leg_${Date.now()}`, fileId: 'file_1' };
+      const leftoverDir = path.join(process.cwd(), '.microemulator', `suite-avatar_${freshAcc.username}_file_1`);
+      const freshDir = path.join(process.cwd(), '.microemulator', `suite-${freshAcc.id}`);
+
+      // 2. Legacy account (appId starts with avatar_) MUST move .rs files and remove old folder
+      const legacyAcc = { id: `legid-${Date.now()}`, appId: `avatar_${freshAcc.username}`, username: freshAcc.username, fileId: 'file_1' };
+      const legacyTargetDir = path.join(process.cwd(), '.microemulator', `suite-${legacyAcc.appId}`);
 
       try {
-        fs.mkdirSync(legacyDir, { recursive: true });
-        fs.writeFileSync(path.join(legacyDir, 'ChipSettings.rs'), Buffer.from([1, 2, 3]));
-        RmsWriter.migrateLegacySuiteIfNeeded(acc, 'file_1');
-        assert.ok(fs.existsSync(path.join(newDir, 'ChipSettings.rs')));
-        const dirs = RmsWriter.getSuiteDirs(acc, 'file_1');
-        assert.strictEqual(dirs[0], newDir);
+        fs.mkdirSync(leftoverDir, { recursive: true });
+        fs.writeFileSync(path.join(leftoverDir, 'ChipSettings.rs'), Buffer.from([1, 2, 3]));
+
+        // Fresh rental must ignore leftoverDir
+        const freshRes = RmsWriter.migrateLegacySuiteIfNeeded(freshAcc, 'file_1');
+        assert.strictEqual(freshRes, null);
+        assert.ok(!fs.existsSync(freshDir), 'Fresh rental must not inherit legacy .rs files');
+        assert.deepStrictEqual(RmsWriter.getSuiteDirs(freshAcc, 'file_1'), [freshDir]);
+
+        // Legacy account moves .rs files into its opened suite folder and removes leftoverDir
+        RmsWriter.migrateLegacySuiteIfNeeded(legacyAcc, 'file_1');
+        assert.ok(fs.existsSync(path.join(legacyTargetDir, 'ChipSettings.rs')));
+        assert.ok(!fs.existsSync(leftoverDir), 'Legacy source folder should be removed after migration');
       } finally {
-        fs.rmSync(legacyDir, { recursive: true, force: true });
-        fs.rmSync(newDir, { recursive: true, force: true });
+        fs.rmSync(leftoverDir, { recursive: true, force: true });
+        fs.rmSync(freshDir, { recursive: true, force: true });
+        fs.rmSync(legacyTargetDir, { recursive: true, force: true });
       }
     });
 

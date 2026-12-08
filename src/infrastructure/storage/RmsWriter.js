@@ -48,6 +48,10 @@ class RmsWriter {
     return 'upxu';
   }
 
+  static isLegacyAppId(account) {
+    return Boolean(account && account.appId && String(account.appId).startsWith('avatar_'));
+  }
+
   static getSuiteDirs(account, fileId = 'file_1') {
     const fId = account.fileId || fileId || 'file_1';
     const rawId = account.appId || account.id;
@@ -57,7 +61,7 @@ class RmsWriter {
     if (safeId) {
       dirs.add(path.join(process.cwd(), '.microemulator', `suite-${safeId}`));
     }
-    if (account.username) {
+    if (this.isLegacyAppId(account) && account.username) {
       const cleanUser = String(account.username).replace(/[^a-zA-Z0-9_-]/g, '_');
       const legacyDir1 = path.join(process.cwd(), '.microemulator', `suite-avatar_${cleanUser}_${fId}`);
       const legacyDir2 = path.join(process.cwd(), '.microemulator', `suite-avatar_${cleanUser}`);
@@ -67,13 +71,17 @@ class RmsWriter {
     return Array.from(dirs);
   }
 
-  static migrateLegacySuiteIfNeeded(account, fileId = 'file_1') {
+  static migrateLegacySuiteIfNeeded(account, fileId = 'file_1', options = {}) {
     if (!account) return null;
+    if (!this.isLegacyAppId(account) && !options.forceTargetId) {
+      return null;
+    }
+
     const fId = account.fileId || fileId || 'file_1';
-    const rawId = account.appId || account.id;
-    if (!rawId) return null;
-    const safeId = String(rawId).replace(/[^a-zA-Z0-9_-]/g, '_');
-    const primaryDir = path.join(process.cwd(), '.microemulator', `suite-${safeId}`);
+    const rawTargetId = options.targetAppId || account.appId || account.id;
+    if (!rawTargetId) return null;
+    const safeTargetId = String(rawTargetId).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const targetDir = path.join(process.cwd(), '.microemulator', `suite-${safeTargetId}`);
 
     const hasRsFiles = (dir) => {
       try {
@@ -83,11 +91,11 @@ class RmsWriter {
       }
     };
 
-    if (hasRsFiles(primaryDir)) {
-      return primaryDir;
+    if (hasRsFiles(targetDir)) {
+      return targetDir;
     }
 
-    if (!account.username) return primaryDir;
+    if (!account.username) return targetDir;
     const cleanUser = String(account.username).replace(/[^a-zA-Z0-9_-]/g, '_');
     const legacyCandidates = [
       path.join(process.cwd(), '.microemulator', `suite-avatar_${cleanUser}_${fId}`),
@@ -95,22 +103,23 @@ class RmsWriter {
     ];
 
     for (const legacyDir of legacyCandidates) {
-      if (legacyDir === primaryDir || !hasRsFiles(legacyDir)) continue;
+      if (legacyDir === targetDir || !hasRsFiles(legacyDir)) continue;
       try {
-        fs.mkdirSync(primaryDir, { recursive: true });
+        fs.mkdirSync(targetDir, { recursive: true });
         for (const file of fs.readdirSync(legacyDir)) {
           if (!file.endsWith('.rs')) continue;
-          const dest = path.join(primaryDir, file);
+          const dest = path.join(targetDir, file);
           if (!fs.existsSync(dest)) {
             fs.copyFileSync(path.join(legacyDir, file), dest);
           }
         }
-        return primaryDir;
+        fs.rmSync(legacyDir, { recursive: true, force: true });
+        return targetDir;
       } catch (err) {
-        console.warn(`[RmsWriter] Lỗi di chuyển RMS cũ từ ${legacyDir} sang ${primaryDir}:`, err.message);
+        console.warn(`[RmsWriter] Lỗi di chuyển RMS cũ từ ${legacyDir} sang ${targetDir}:`, err.message);
       }
     }
-    return primaryDir;
+    return targetDir;
   }
 
   /**
