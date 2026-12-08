@@ -687,6 +687,34 @@
   flex: 1;
 }
 
+.acc-action-bar .btn-stop-uptime {
+  gap: 5px;
+  white-space: nowrap;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.acc-action-bar .btn-uptime-text {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+@media (max-width: 480px) {
+  .acc-action-bar {
+    gap: 5px;
+  }
+
+  .acc-action-bar .btn-sm {
+    padding: 6px 8px;
+    font-size: 0.74rem;
+  }
+
+  .acc-action-bar .btn-stop-uptime {
+    padding: 6px 7px;
+    gap: 4px;
+  }
+}
+
 .acc-action-bar .btn-icon-only {
   flex: 0 0 32px;
   width: 32px;

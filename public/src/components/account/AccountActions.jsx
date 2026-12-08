@@ -2,6 +2,16 @@
  * AccountActions Component (Presentation & Adapter Layer)
  * Manages action triggers (Start/Stop, Auto Actions dropdown, Setup menu, Edit/Delete).
  */
+function formatSessionUptime(totalSeconds) {
+  const safeSec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const days = Math.floor(safeSec / 86400);
+  const hours = Math.floor((safeSec % 86400) / 3600);
+  const mins = Math.floor((safeSec % 3600) / 60);
+  const secs = safeSec % 60;
+  const hms = `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  return days > 0 ? `${days}d ${hms}` : hms;
+}
+
 window.AccountActions = function AccountActions({
   account,
   isRunning,
@@ -30,6 +40,25 @@ window.AccountActions = function AccountActions({
   const moreMenuRef = React.useRef(null);
 
   const isRentalExpired = Boolean(account.rentalExpiresAt && new Date(account.rentalExpiresAt).getTime() < Date.now());
+  const clockNow = window.useSharedClock ? window.useSharedClock(isRunning, 1000) : Date.now();
+  const sessionAnchorRef = React.useRef({ key: null, anchorMs: null });
+
+  let elapsedSeconds = 0;
+  if (isRunning) {
+    const sessionKey = account.sessionStartedAt || account.runningPid || 'active';
+    if (sessionAnchorRef.current.key !== sessionKey || sessionAnchorRef.current.anchorMs === null) {
+      const baseElapsed = (typeof account.uptimeSeconds === 'number' && account.uptimeSeconds >= 0)
+        ? account.uptimeSeconds
+        : (account.sessionStartedAt ? Math.max(0, Math.floor((Date.now() - Number(account.sessionStartedAt)) / 1000)) : 0);
+      sessionAnchorRef.current = {
+        key: sessionKey,
+        anchorMs: Date.now() - (baseElapsed * 1000)
+      };
+    }
+    elapsedSeconds = Math.max(0, Math.floor((clockNow - sessionAnchorRef.current.anchorMs) / 1000));
+  } else if (sessionAnchorRef.current.key !== null) {
+    sessionAnchorRef.current = { key: null, anchorMs: null };
+  }
 
   // Close dropdown menus on outside click
   React.useEffect(() => {
@@ -89,7 +118,7 @@ window.AccountActions = function AccountActions({
       {/* Play / Stop / Renew / Attach Button */}
       {isRunning ? (
         <button
-          className="btn btn-sm btn-danger"
+          className="btn btn-sm btn-danger btn-stop-uptime"
           disabled={isStarting}
           onClick={async () => {
             if (isStarting) return;
@@ -100,9 +129,11 @@ window.AccountActions = function AccountActions({
               setTimeout(() => setIsStarting(false), 2000);
             }
           }}
-          title="Dừng bot này"
+          title="Nhấn để dừng bot này"
+          aria-label="Dừng bot"
         >
-          <window.Icon name="stop" size={13} /> {isStarting ? '...' : 'Dừng'}
+          <window.Icon name="stop" size={12} />
+          <span className="btn-uptime-text">{isStarting ? '...' : formatSessionUptime(elapsedSeconds)}</span>
         </button>
       ) : (account.isEmptySlot || !account.username) ? (
         <button

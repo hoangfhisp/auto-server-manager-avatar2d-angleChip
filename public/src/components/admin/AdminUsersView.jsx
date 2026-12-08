@@ -7,7 +7,7 @@
     const table = window.useAdminTableState({ role: 'ALL', status: 'ALL', limit: 20 }, 'users');
     const [detailModalUser, setDetailModalUser] = useState(null);
     const [adjustModalUser, setAdjustModalUser] = useState(null);
-    const [openMenuId, setOpenMenuId] = useState(null);
+    const [openMenu, setOpenMenu] = useState(null);
     const [actionNotice, setActionNotice] = useState('');
 
     const loadUsers = useCallback(async () => {
@@ -38,14 +38,39 @@
     }, [loadUsers]);
 
     useEffect(() => {
-      if (!openMenuId) return undefined;
-      const close = () => setOpenMenuId(null);
+      if (!openMenu) return undefined;
+      const close = () => setOpenMenu(null);
+      const onKeyDown = (e) => {
+        if (e.key === 'Escape') close();
+      };
       document.addEventListener('click', close);
-      return () => document.removeEventListener('click', close);
-    }, [openMenuId]);
+      window.addEventListener('scroll', close, true);
+      window.addEventListener('resize', close);
+      document.addEventListener('keydown', onKeyDown);
+      return () => {
+        document.removeEventListener('click', close);
+        window.removeEventListener('scroll', close, true);
+        window.removeEventListener('resize', close);
+        document.removeEventListener('keydown', onKeyDown);
+      };
+    }, [openMenu]);
+
+    const toggleKebabMenu = (e, user, key) => {
+      e.stopPropagation();
+      if (openMenu && openMenu.key === key) {
+        setOpenMenu(null);
+        return;
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      const menuWidth = 196;
+      const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth));
+      const openUp = rect.bottom + 140 > window.innerHeight && rect.top > 150;
+      const top = openUp ? rect.top - 4 : rect.bottom + 4;
+      setOpenMenu({ key, user, top, left, openUp });
+    };
 
     const handleQuickRevoke = (u) => {
-      setOpenMenuId(null);
+      setOpenMenu(null);
       if (!window.adminUserService) return;
       const executeRevoke = async () => {
         const res = await window.adminUserService.revokeSessions(u.id, { reason: 'Admin thu hồi phiên nhanh' });
@@ -207,50 +232,12 @@
                               <button
                                 type="button"
                                 className="btn btn-secondary btn-xs admin-kebab-btn"
-                                onClick={() => setOpenMenuId(openMenuId === u.id ? null : u.id)}
+                                onClick={(e) => toggleKebabMenu(e, u, u.id)}
                                 aria-label="Thêm thao tác"
                                 title="Thêm thao tác"
                               >
                                 <window.Icon name="more-vertical" size={13} />
                               </button>
-                              {openMenuId === u.id && (
-                                <div className="admin-kebab-menu">
-                                  {onNavigateToTransactions && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        className="admin-kebab-item"
-                                        onClick={() => {
-                                          setOpenMenuId(null);
-                                          onNavigateToTransactions({ userId: u.id, userEmail: u.email, subTab: 'explorer' });
-                                        }}
-                                      >
-                                        <window.Icon name="credit-card" size={13} />
-                                        <span>Xem Giao Dịch</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className="admin-kebab-item"
-                                        onClick={() => {
-                                          setOpenMenuId(null);
-                                          onNavigateToTransactions({ userId: u.id, userEmail: u.email, subTab: 'rentals' });
-                                        }}
-                                      >
-                                        <window.Icon name="bot" size={13} />
-                                        <span>Xem Bot Thuê</span>
-                                      </button>
-                                    </>
-                                  )}
-                                  <button
-                                    type="button"
-                                    className="admin-kebab-item is-danger"
-                                    onClick={() => handleQuickRevoke(u)}
-                                  >
-                                    <window.Icon name="key-round" size={13} />
-                                    <span>Thu Hồi Phiên JWT</span>
-                                  </button>
-                                </div>
-                              )}
                             </div>
                           </div>
                         </td>
@@ -305,50 +292,12 @@
                         <button
                           type="button"
                           className="btn btn-secondary btn-xs admin-kebab-btn"
-                          onClick={() => setOpenMenuId(openMenuId === `m-${u.id}` ? null : `m-${u.id}`)}
+                          onClick={(e) => toggleKebabMenu(e, u, `m-${u.id}`)}
                           aria-label="Thêm thao tác"
                           title="Thêm thao tác"
                         >
                           <window.Icon name="more-vertical" size={13} />
                         </button>
-                        {openMenuId === `m-${u.id}` && (
-                          <div className="admin-kebab-menu">
-                            {onNavigateToTransactions && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="admin-kebab-item"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    onNavigateToTransactions({ userId: u.id, userEmail: u.email, subTab: 'explorer' });
-                                  }}
-                                >
-                                  <window.Icon name="credit-card" size={13} />
-                                  <span>Xem Giao Dịch</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="admin-kebab-item"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    onNavigateToTransactions({ userId: u.id, userEmail: u.email, subTab: 'rentals' });
-                                  }}
-                                >
-                                  <window.Icon name="bot" size={13} />
-                                  <span>Xem Bot Thuê</span>
-                                </button>
-                              </>
-                            )}
-                            <button
-                              type="button"
-                              className="admin-kebab-item is-danger"
-                              onClick={() => handleQuickRevoke(u)}
-                            >
-                              <window.Icon name="key-round" size={13} />
-                              <span>Thu Hồi Phiên JWT</span>
-                            </button>
-                          </div>
-                        )}
                       </div>
                     </div>
                   </div>
@@ -394,6 +343,60 @@
             onClose={() => setAdjustModalUser(null)}
             onSaved={table.triggerReload}
           />
+        )}
+
+        {openMenu && typeof ReactDOM !== 'undefined' && ReactDOM.createPortal && document.body && ReactDOM.createPortal(
+          <div
+            className="admin-kebab-menu is-portal"
+            ref={(el) => {
+              if (!el) return;
+              el.style.position = 'fixed';
+              el.style.top = `${openMenu.top}px`;
+              el.style.left = `${openMenu.left}px`;
+              el.style.right = 'auto';
+              el.style.zIndex = '10050';
+              el.style.transform = openMenu.openUp ? 'translateY(-100%)' : 'none';
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {onNavigateToTransactions && (
+              <>
+                <button
+                  type="button"
+                  className="admin-kebab-item"
+                  onClick={() => {
+                    const targetUser = openMenu.user;
+                    setOpenMenu(null);
+                    onNavigateToTransactions({ userId: targetUser.id, userEmail: targetUser.email, subTab: 'explorer' });
+                  }}
+                >
+                  <window.Icon name="credit-card" size={13} />
+                  <span>Xem Giao Dịch</span>
+                </button>
+                <button
+                  type="button"
+                  className="admin-kebab-item"
+                  onClick={() => {
+                    const targetUser = openMenu.user;
+                    setOpenMenu(null);
+                    onNavigateToTransactions({ userId: targetUser.id, userEmail: targetUser.email, subTab: 'rentals' });
+                  }}
+                >
+                  <window.Icon name="bot" size={13} />
+                  <span>Xem Bot Thuê</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="admin-kebab-item is-danger"
+              onClick={() => handleQuickRevoke(openMenu.user)}
+            >
+              <window.Icon name="key-round" size={13} />
+              <span>Thu Hồi Phiên JWT</span>
+            </button>
+          </div>,
+          document.body
         )}
       </div>
     );
