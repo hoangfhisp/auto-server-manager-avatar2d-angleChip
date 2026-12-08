@@ -3,6 +3,7 @@ const Proxy = require('../../../domain/entities/Proxy');
 const { proxies } = require('../../database/drizzleSchema');
 const { eq, desc } = require('drizzle-orm');
 const { DateTimeUtil } = require('../../../shared/utils/dateTime');
+const { encrypt, decrypt } = require('../../security/EncryptionService');
 
 /**
  * MySqlProxyRepository (Infrastructure Layer - Adapter)
@@ -35,7 +36,7 @@ class MySqlProxyRepository extends IProxyRepository {
       host: row.host,
       port: row.port,
       username: row.username,
-      password: row.password,
+      password: row.password ? decrypt(row.password) : '',
       type: row.type,
       tier: row.tier,
       status: row.status,
@@ -84,7 +85,7 @@ class MySqlProxyRepository extends IProxyRepository {
       host: entity.host,
       port: entity.port,
       username: entity.username,
-      password: entity.password,
+      password: entity.password ? encrypt(entity.password) : '',
       type: entity.type,
       tier: entity.tier,
       status: entity.status,

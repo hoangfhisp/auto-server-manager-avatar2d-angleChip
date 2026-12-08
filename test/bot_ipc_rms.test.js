@@ -113,6 +113,7 @@ describe('Java Engine IPC Protocol & RMS Binary Writer Test Suite', () => {
     it('RMS-002: generates safe suite directories preventing path traversal', () => {
       const maliciousAccount = {
         id: 'acc-1',
+        appId: '../../etc/passwd',
         username: '../../etc/passwd',
         fileId: 'file_1'
       };

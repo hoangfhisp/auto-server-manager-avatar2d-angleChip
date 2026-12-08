@@ -25,6 +25,21 @@ class JsonAccountRepository extends IAccountRepository {
     return data ? new Account(data) : null;
   }
 
+  findActiveByUsername(username) {
+    if (!username) return null;
+    const cleanName = String(username).trim().toLowerCase();
+    const now = Date.now();
+    const config = this.configRepo.get();
+    const data = (config.accounts || []).find(a => {
+      const matchName = String(a.username || '').trim().toLowerCase() === cleanName;
+      if (!matchName || a.deletedAt || a.deleted_at) return false;
+      const exp = a.rentalExpiresAt || a.rental_expires_at;
+      if (!exp) return true;
+      return new Date(exp).getTime() > now;
+    });
+    return data ? new Account(data) : null;
+  }
+
   findByFileId(fileId) {
     const config = this.configRepo.get();
     return (config.accounts || [])
@@ -49,6 +64,21 @@ class JsonAccountRepository extends IAccountRepository {
       if (!matchName) return false;
       if (!includeDeleted && (a.deletedAt || a.deleted_at)) return false;
       return true;
+    });
+    return data ? new Account(data) : null;
+  }
+
+  findActiveByUsername(username) {
+    if (!username) return null;
+    const cleanName = String(username).trim().toLowerCase();
+    const now = Date.now();
+    const config = this.configRepo.get();
+    const data = (config.accounts || []).find(a => {
+      const matchName = String(a.username || '').trim().toLowerCase() === cleanName;
+      if (!matchName || a.deletedAt || a.deleted_at) return false;
+      const exp = a.rentalExpiresAt || a.rental_expires_at;
+      if (!exp) return true;
+      return new Date(exp).getTime() > now;
     });
     return data ? new Account(data) : null;
   }

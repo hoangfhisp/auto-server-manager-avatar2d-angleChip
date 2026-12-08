@@ -345,6 +345,7 @@ class ProcessRegistry {
       pid: info.pid,
       workerPid: process.pid,
       startTime,
+      sessionStartedAt: info.sessionStartedAt || startTime,
       running: true,
       stats: this._stripHeavyStats(info.stats || {}),
       accountState: info.accountState || { state: 'idle', message: 'Đang khởi chạy...' },

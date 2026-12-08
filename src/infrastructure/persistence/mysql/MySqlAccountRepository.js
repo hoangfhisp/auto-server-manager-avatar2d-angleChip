@@ -1,7 +1,8 @@
 const IAccountRepository = require('../../../domain/repositories/IAccountRepository');
 const Account = require('../../../domain/entities/Account');
 const { accounts } = require('../../database/drizzleSchema');
-const { eq, asc, isNull, and } = require('drizzle-orm');
+const { eq, asc, isNull, and, or, gt } = require('drizzle-orm');
+const { encrypt, decrypt } = require('../../security/EncryptionService');
 
 /**
  * MySqlAccountRepository (Infrastructure Layer - Adapter)
@@ -39,7 +40,7 @@ class MySqlAccountRepository extends IAccountRepository {
       id: row.id,
       userId: row.userId || null,
       username: row.username,
-      password: row.password,
+      password: row.password ? decrypt(row.password) : '',
       serverId: row.serverId,
       serverName: row.serverName,
       fileId: row.fileId,
@@ -54,6 +55,7 @@ class MySqlAccountRepository extends IAccountRepository {
       rentalExpiresAt: row.rentalExpiresAt ? new Date(row.rentalExpiresAt) : null,
       rentalPlan: row.rentalPlan || null,
       effectivePriceMonth: row.effectivePriceMonth !== null && row.effectivePriceMonth !== undefined ? parseInt(row.effectivePriceMonth, 10) : null,
+      sessionStartedAt: row.sessionStartedAt ? new Date(row.sessionStartedAt) : null,
       deletedAt: row.deletedAt ? new Date(row.deletedAt) : null,
       farmSettings: this._parseJsonField(row.farmSettings),
       diamondSettings: this._parseJsonField(row.diamondSettings),
@@ -84,6 +86,21 @@ class MySqlAccountRepository extends IAccountRepository {
     const db = this._getDb(connection);
     const [row] = await db.select().from(accounts)
       .where(and(eq(accounts.id, id), isNull(accounts.deletedAt)))
+      .limit(1);
+    return this._mapRowToEntity(row);
+  }
+
+  async findActiveByUsername(username, connection = null) {
+    if (!username) return null;
+    const cleanName = String(username).trim();
+    const db = this._getDb(connection);
+    const now = new Date();
+    const [row] = await db.select().from(accounts)
+      .where(and(
+        eq(accounts.username, cleanName),
+        isNull(accounts.deletedAt),
+        or(isNull(accounts.rentalExpiresAt), gt(accounts.rentalExpiresAt, now))
+      ))
       .limit(1);
     return this._mapRowToEntity(row);
   }
@@ -119,6 +136,21 @@ class MySqlAccountRepository extends IAccountRepository {
     return this._mapRowToEntity(row);
   }
 
+  async findActiveByUsername(username, connection = null) {
+    if (!username) return null;
+    const cleanName = String(username).trim();
+    const db = this._getDb(connection);
+    const now = new Date();
+    const [row] = await db.select().from(accounts)
+      .where(and(
+        eq(accounts.username, cleanName),
+        isNull(accounts.deletedAt),
+        or(isNull(accounts.rentalExpiresAt), gt(accounts.rentalExpiresAt, now))
+      ))
+      .limit(1);
+    return this._mapRowToEntity(row);
+  }
+
   async save(account, connection = null) {
     const entity = account instanceof Account ? account : new Account(account);
     entity.validate();
@@ -128,7 +160,7 @@ class MySqlAccountRepository extends IAccountRepository {
       id: entity.id,
       userId: entity.userId || null,
       username: entity.username,
-      password: entity.password,
+      password: entity.password ? encrypt(entity.password) : '',
       serverId: entity.serverId,
       serverName: entity.serverName,
       fileId: entity.fileId,
@@ -143,6 +175,7 @@ class MySqlAccountRepository extends IAccountRepository {
       rentalExpiresAt: entity.rentalExpiresAt ? new Date(entity.rentalExpiresAt) : null,
       rentalPlan: entity.rentalPlan || null,
       effectivePriceMonth: entity.effectivePriceMonth !== null && entity.effectivePriceMonth !== undefined ? parseInt(entity.effectivePriceMonth, 10) : null,
+      sessionStartedAt: entity.sessionStartedAt ? new Date(entity.sessionStartedAt) : null,
       deletedAt: entity.deletedAt ? new Date(entity.deletedAt) : null,
       createdAt: entity.createdAt ? new Date(entity.createdAt) : new Date(),
       updatedAt: entity.updatedAt ? new Date(entity.updatedAt) : new Date(),
@@ -157,6 +190,15 @@ class MySqlAccountRepository extends IAccountRepository {
     });
 
     return entity;
+  }
+
+  async updateSessionStartedAt(id, startedAt = null, connection = null) {
+    if (!id) return false;
+    const db = this._getDb(connection);
+    await db.update(accounts)
+      .set({ sessionStartedAt: startedAt ? new Date(startedAt) : null })
+      .where(eq(accounts.id, id));
+    return true;
   }
 
   async delete(id, connection = null) {

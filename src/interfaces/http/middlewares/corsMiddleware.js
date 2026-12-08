@@ -6,7 +6,10 @@ const config = require('../../../../config');
  * Dynamically whitelists origins based on CORS_ALLOWED_ORIGINS via config.
  */
 function corsMiddleware(req, res) {
-  const rawAllowedOrigins = config.cors.allowedOrigins || ['*'];
+  const testCorsOverride = process.env.NODE_ENV === 'test' && process.env.CORS_ALLOWED_ORIGINS
+    ? process.env.CORS_ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+    : null;
+  const rawAllowedOrigins = testCorsOverride || config.cors.allowedOrigins || ['*'];
   const normalizedAllowedOrigins = rawAllowedOrigins.map(o => (o === '*' ? '*' : String(o).trim().replace(/\/+$/, '')));
   const requestOrigin = req.headers.origin;
   const normalizedRequestOrigin = requestOrigin ? String(requestOrigin).trim().replace(/\/+$/, '') : '';

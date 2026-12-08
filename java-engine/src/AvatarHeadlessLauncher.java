@@ -1062,21 +1062,20 @@ public class AvatarHeadlessLauncher {
                             AvatarModAdapter.AutoTaskInfo curAutoTask = AvatarModAdapter.getActiveAutoTask();
 
                             if (lastAutoTask != null && curAutoTask == null) {
-                                // 1. TẤT CẢ AUTO KHI HOÀN THÀNH / DỪNG TOÀN BỘ -> XÓA AUTO GHI NHỚ ĐỂ KHÔNG TỰ
-                                // BẬT LẠI
-                                if ("farm".equalsIgnoreCase(lastAutoTask.autoType)) {
-                                    checkAndLogFarmHarvest();
-                                }
-                                // Chỉ xóa auto ghi nhớ khi nhân vật THỰC SỰ đang online trong game (không xóa nếu bị rớt mạng/mất kết nối!)
+                                // 1. TẤT CẢ AUTO KHI HOÀN THÀNH / DỪNG TOÀN BỘ -> CHỈ XÓA & BÁO HOÀN THÀNH KHI
+                                // NHÂN VẬT THỰC SỰ ĐANG ONLINE TRONG GAME (tránh báo hoàn thành giả khi rớt mạng)
                                 if (isCurrentlyOnline && connected && inWorld) {
+                                    if ("farm".equalsIgnoreCase(lastAutoTask.autoType)) {
+                                        checkAndLogFarmHarvest();
+                                    }
                                     persistentAutoHolder[0] = null;
+                                    System.out.println("✅ [AUTO HOÀN THÀNH]: " + lastAutoTask.friendlyName
+                                            + " đã hoàn tất toàn bộ công việc!");
+                                    System.out.println(
+                                            "[AUTO_STATUS]: {\"isRunning\":false,\"status\":\"finished\",\"finished\":true,\"autoType\":\""
+                                                    + lastAutoTask.autoType + "\",\"message\":\"Đã hoàn tất "
+                                                    + lastAutoTask.friendlyName + "!\"}");
                                 }
-                                System.out.println("✅ [AUTO HOÀN THÀNH]: " + lastAutoTask.friendlyName
-                                        + " đã hoàn tất toàn bộ công việc!");
-                                System.out.println(
-                                        "[AUTO_STATUS]: {\"isRunning\":false,\"status\":\"finished\",\"finished\":true,\"autoType\":\""
-                                                + lastAutoTask.autoType + "\",\"message\":\"Đã hoàn tất "
-                                                + lastAutoTask.friendlyName + "!\"}");
                             } else if (lastAutoTask == null && curAutoTask != null) {
                                 // 2. TẤT CẢ AUTO KHI BẮT ĐẦU CHẠY BAN ĐẦU
                                 String autoIcon = "⚡";

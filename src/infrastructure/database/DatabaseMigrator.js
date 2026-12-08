@@ -1,5 +1,5 @@
 const { TABLES } = require('./CodeFirstSchema');
-const { hashPassword } = require('../security/EncryptionService');
+const { hashPassword, encrypt } = require('../security/EncryptionService');
 
 /**
  * DatabaseMigrator (Infrastructure Layer - Database)
@@ -386,7 +386,7 @@ class DatabaseMigrator {
               a.proxyId || null,
               a.note || '',
               a.ipSlot || 1,
-              a.appId || `avatar_${a.username}`,
+              a.appId || a.id,
               a.targetCoins || 0,
               a.upDays || 0,
               a.pendingReset ? 1 : 0,
@@ -511,6 +511,52 @@ class DatabaseMigrator {
       }
     } catch (seedErr) {
       console.warn('⚠️ [Code-First Migrator] Cảnh báo khi seed dữ liệu ban đầu:', seedErr.message);
+    }
+
+    await this._encryptLegacyPlaintextPasswords(pool);
+    await this._migrateLegacyAccountAppIds(pool);
+  }
+
+  async _migrateLegacyAccountAppIds(pool) {
+    try {
+      const RmsWriter = require('../storage/RmsWriter');
+      const [rows] = await pool.query(
+        `SELECT id, username, file_id, app_id FROM accounts
+         WHERE deleted_at IS NULL
+           AND (rental_expires_at IS NULL OR rental_expires_at > NOW())
+           AND (app_id IS NULL OR app_id = '' OR app_id LIKE 'avatar_%')`
+      );
+      if (rows.length > 0) {
+        for (const r of rows) {
+          RmsWriter.migrateLegacySuiteIfNeeded(
+            { id: r.id, username: r.username, fileId: r.file_id, appId: r.app_id },
+            r.file_id || 'file_1',
+            { targetAppId: r.id, forceTargetId: true }
+          );
+          await pool.query(`UPDATE accounts SET app_id = ? WHERE id = ?`, [r.id, r.id]);
+        }
+        console.log(`  🔄 [Migration] Đã chuyển đổi app_id & RMS sang UUID cho ${rows.length} tài khoản cũ.`);
+      }
+    } catch (err) {
+      console.warn('⚠️ [Code-First Migrator] Cảnh báo chuyển đổi legacy app_id:', err.message);
+    }
+  }
+
+  async _encryptLegacyPlaintextPasswords(pool) {
+    for (const table of ['accounts', 'proxies']) {
+      try {
+        const [rows] = await pool.query(
+          `SELECT id, password FROM ${table} WHERE password IS NOT NULL AND password <> '' AND password NOT LIKE 'enc:%'`
+        );
+        if (rows.length > 0) {
+          for (const r of rows) {
+            await pool.query(`UPDATE ${table} SET password = ? WHERE id = ?`, [encrypt(r.password), r.id]);
+          }
+          console.log(`  🔐 [Security] Đã mã hóa AES-256 cho ${rows.length} mật khẩu cũ trong bảng [${table}].`);
+        }
+      } catch (err) {
+        console.warn(`⚠️ [Code-First Migrator] Cảnh báo mã hóa mật khẩu bảng [${table}]:`, err.message);
+      }
     }
   }
 }

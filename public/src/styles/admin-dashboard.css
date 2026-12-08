@@ -1637,6 +1637,13 @@
   gap: 2px;
 }
 
+.admin-kebab-menu.is-portal {
+  position: fixed;
+  top: auto;
+  right: auto;
+  z-index: 10050;
+}
+
 [data-theme="light"] .admin-kebab-menu {
   background: #ffffff;
   color: #1d1d1f;

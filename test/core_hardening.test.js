@@ -396,7 +396,7 @@ describe('Core Hardening & Reliability Tests', () => {
           await mgr.resumePreviousRunningBots();
           assert.strictEqual(killedPid, 999999);
           assert.strictEqual(unregistered, true);
-          assert.deepStrictEqual(startedWith, { id: 'acc-orphan', opts: { restoreAutoType: 'diamond' } });
+          assert.deepStrictEqual(startedWith, { id: 'acc-orphan', opts: { restoreAutoType: 'diamond', isServerRestore: true } });
         } finally {
           ProcessRegistry.killPid = origKill;
           ProcessRegistry.isPidAlive = origAlive;
@@ -468,6 +468,7 @@ describe('Core Hardening & Reliability Tests', () => {
 
       assert.match(launcherSrc, /\[KHÔI PHỤC AUTO\]/);
       assert.doesNotMatch(launcherSrc, /Đã chạy lại .* thành công!/);
+      assert.match(launcherSrc, /if \(isCurrentlyOnline && connected && inWorld\) \{[\s\S]*?persistentAutoHolder\[0\] = null;[\s\S]*?\\"status\\":\\"finished\\"/);
       assert.match(modalBaseSrc, /__modalScrollLock/);
       assert.match(dialogModalSrc, /__modalScrollLock/);
       assert.match(modalsCss, /modal-scroll-locked/);
@@ -580,6 +581,234 @@ describe('Core Hardening & Reliability Tests', () => {
         ]);
       } finally {
         ProcessRegistry.isPidAlive = origIsAlive;
+      }
+    });
+  });
+
+  describe('SLOT-INDEPENDENT & ENCRYPTION: New slot per rental, appId=account.id, AES-256 DB passwords', () => {
+    it('Account defaults appId to account.id without avatar_ prefix and SingleBotProcess uses it', () => {
+      const Account = require('../src/domain/entities/Account');
+      const acc = new Account({ id: 'slot-uuid-123', username: 'player1' });
+      assert.strictEqual(acc.appId, 'slot-uuid-123');
+
+      const bot = new SingleBotProcess(acc, { id: 'f1', gameJar: 'Avatar_ChipMix_Full_build13.jar' }, { maxMemoryMb: 64 });
+      const args = bot.buildArgs('java');
+      assert.ok(args.includes('-Davatar.appId=slot-uuid-123'));
+    });
+
+    it('MySqlAccountRepository and MySqlProxyRepository encrypt passwords on save and decrypt on read', async () => {
+      const MySqlAccountRepository = require('../src/infrastructure/persistence/mysql/MySqlAccountRepository');
+      const MySqlProxyRepository = require('../src/infrastructure/persistence/mysql/MySqlProxyRepository');
+      const { defaultEncryption } = require('../src/infrastructure/security/EncryptionService');
+
+      let savedAccValues = null;
+      const fakeAccDb = {
+        insert: () => ({
+          values: (v) => {
+            savedAccValues = v;
+            return { onDuplicateKeyUpdate: async () => {} };
+          }
+        })
+      };
+      const accRepo = new MySqlAccountRepository(null, { getDb: () => fakeAccDb });
+      await accRepo.save({ id: 'acc-enc-1', username: 'user_enc', password: 'secret_game_password' });
+      assert.ok(savedAccValues.password.startsWith('enc:'), 'Account password must be AES-256 encrypted');
+      assert.notStrictEqual(savedAccValues.password, 'secret_game_password');
+      const mappedAcc = accRepo._mapRowToEntity({ ...savedAccValues });
+      assert.strictEqual(mappedAcc.password, 'secret_game_password');
+
+      let savedProxyValues = null;
+      const fakeProxyDb = {
+        insert: () => ({
+          values: (v) => {
+            savedProxyValues = v;
+            return { onDuplicateKeyUpdate: async () => {} };
+          }
+        })
+      };
+      const proxyRepo = new MySqlProxyRepository(null, { getDb: () => fakeProxyDb });
+      await proxyRepo.save({ id: 'prx-enc-1', name: 'P1', host: '1.2.3.4', port: 1080, username: 'puser', password: 'secret_proxy_password' });
+      assert.ok(savedProxyValues.password.startsWith('enc:'), 'Proxy password must be AES-256 encrypted');
+      assert.notStrictEqual(savedProxyValues.password, 'secret_proxy_password');
+      const mappedProxy = proxyRepo._mapRowToEntity({ ...savedProxyValues });
+      assert.strictEqual(mappedProxy.password, 'secret_proxy_password');
+    });
+  });
+
+  describe('SESSION-UPTIME-001: Persistent sessionStartedAt & Stop button live uptime', () => {
+    it('SingleBotProcess preserves sessionStartedAt across reconnects and clears on manual stop', () => {
+      const bot = new SingleBotProcess({ id: 'acc-uptime', username: 'u_uptime' });
+      bot.sessionStartedAt = 1700000000000;
+      bot.stop(true);
+      assert.strictEqual(bot.sessionStartedAt, 1700000000000);
+      bot.stop(false);
+      assert.strictEqual(bot.sessionStartedAt, null);
+    });
+
+    it('AccountResponseDto exposes sessionStartedAt and uptimeSeconds only when running', () => {
+      const AccountResponseDto = require('../src/application/dtos/account/AccountResponseDto');
+      const startedTs = Date.now() - 125000;
+      const runningDto = new AccountResponseDto(
+        { id: 'a1', username: 'u1', sessionStartedAt: new Date(startedTs) },
+        { running: true, pid: 123, uptimeSeconds: 125, sessionStartedAt: startedTs }
+      );
+      assert.strictEqual(runningDto.sessionStartedAt, startedTs);
+      assert.strictEqual(runningDto.uptimeSeconds, 125);
+
+      const stoppedDto = new AccountResponseDto(
+        { id: 'a1', username: 'u1', sessionStartedAt: new Date(startedTs) },
+        { running: false, pid: null, uptimeSeconds: 0 }
+      );
+      assert.strictEqual(stoppedDto.sessionStartedAt, null);
+      assert.strictEqual(stoppedDto.uptimeSeconds, 0);
+    });
+
+    it('AccountActions renders live uptime counter on btn-stop-uptime instead of static Dừng text', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const actionsSrc = fs.readFileSync(
+        path.join(path.resolve(__dirname, '..'), 'public/src/components/account/AccountActions.jsx'),
+        'utf8'
+      );
+      assert.match(actionsSrc, /btn-stop-uptime/);
+      assert.match(actionsSrc, /formatSessionUptime/);
+      assert.match(actionsSrc, /useSharedClock/);
+      assert.doesNotMatch(actionsSrc, />\s*Dừng\s*<\/button>/);
+    });
+  });
+
+  describe('PR29-FIXES: Active rental guard, legacy RMS migration, widened passwords & registry sessionStartedAt', () => {
+    it('RentSlotUseCase uses findActiveByUsername to reject duplicate active rental even when expired history exists', async () => {
+      const RentSlotUseCase = require('../src/application/use-cases/rental/RentSlotUseCase');
+      const useCase = new RentSlotUseCase(
+        { findById: async () => ({ id: 'u2', balance: 100000, status: 'ACTIVE' }) },
+        {
+          findActiveByUsername: async () => ({
+            id: 'active-1',
+            userId: 'u1',
+            username: 'hero',
+            isRentalExpired: () => false
+          })
+        },
+        null,
+        null,
+        null,
+        null
+      );
+
+      await assert.rejects(
+        () => useCase.execute({ userId: 'u2', username: 'hero', plan: 'UPXU', durationMonths: 1 }),
+        /đang có người khác thuê/
+      );
+    });
+
+    it('RmsWriter.migrateLegacySuiteIfNeeded moves .rs files only for legacy accounts and never for fresh rentals', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const RmsWriter = require('../src/infrastructure/storage/RmsWriter');
+
+      // 1. Fresh rental (appId === account.id, no avatar_ prefix) must NOT inherit leftover username folder
+      const freshAcc = { id: `fresh-${Date.now()}`, appId: `fresh-${Date.now()}`, username: `leg_${Date.now()}`, fileId: 'file_1' };
+      const leftoverDir = path.join(process.cwd(), '.microemulator', `suite-avatar_${freshAcc.username}_file_1`);
+      const freshDir = path.join(process.cwd(), '.microemulator', `suite-${freshAcc.id}`);
+
+      // 2. Legacy account (appId starts with avatar_) MUST move .rs files and remove old folder
+      const legacyAcc = { id: `legid-${Date.now()}`, appId: `avatar_${freshAcc.username}`, username: freshAcc.username, fileId: 'file_1' };
+      const legacyTargetDir = path.join(process.cwd(), '.microemulator', `suite-${legacyAcc.appId}`);
+
+      try {
+        fs.mkdirSync(leftoverDir, { recursive: true });
+        fs.writeFileSync(path.join(leftoverDir, 'ChipSettings.rs'), Buffer.from([1, 2, 3]));
+
+        // Fresh rental must ignore leftoverDir
+        const freshRes = RmsWriter.migrateLegacySuiteIfNeeded(freshAcc, 'file_1');
+        assert.strictEqual(freshRes, null);
+        assert.ok(!fs.existsSync(freshDir), 'Fresh rental must not inherit legacy .rs files');
+        assert.deepStrictEqual(RmsWriter.getSuiteDirs(freshAcc, 'file_1'), [freshDir]);
+
+        // Legacy account moves .rs files into its opened suite folder and removes leftoverDir
+        RmsWriter.migrateLegacySuiteIfNeeded(legacyAcc, 'file_1');
+        assert.ok(fs.existsSync(path.join(legacyTargetDir, 'ChipSettings.rs')));
+        assert.ok(!fs.existsSync(leftoverDir), 'Legacy source folder should be removed after migration');
+      } finally {
+        fs.rmSync(leftoverDir, { recursive: true, force: true });
+        fs.rmSync(freshDir, { recursive: true, force: true });
+        fs.rmSync(legacyTargetDir, { recursive: true, force: true });
+      }
+    });
+
+    it('CodeFirstSchema and drizzleSchema widen accounts.password and proxies.password to VARCHAR(1024)', () => {
+      const { TABLES } = require('../src/infrastructure/database/CodeFirstSchema');
+      assert.strictEqual(TABLES.accounts.columns.password.type, 'VARCHAR(1024)');
+      assert.strictEqual(TABLES.proxies.columns.password.type, 'VARCHAR(1024)');
+    });
+
+    it('ProcessRegistry.register preserves sessionStartedAt on disk', () => {
+      const fs = require('fs');
+      const os = require('os');
+      const path = require('path');
+      const ProcessRegistry = require('../src/infrastructure/process/ProcessRegistry');
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reg-sess-'));
+      try {
+        const reg = new ProcessRegistry(tmpDir);
+        const sessTs = 1700000000000;
+        reg.register('acc-sess-1', { pid: process.pid, startTime: 1700000500000, sessionStartedAt: sessTs });
+        const rec = reg.getBot('acc-sess-1');
+        assert.strictEqual(rec.sessionStartedAt, sessTs);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it('DatabaseMigrator instance methods _encryptLegacyPlaintextPasswords and _migrateLegacyAccountAppIds run cleanly', async () => {
+      const fs = require('fs');
+      const path = require('path');
+      const DatabaseMigrator = require('../src/infrastructure/database/DatabaseMigrator');
+      const { encrypt } = require('../src/infrastructure/security/EncryptionService');
+      const microEmuRoot = path.join(process.cwd(), '.microemulator');
+      const legacyDir = path.join(microEmuRoot, 'suite-avatar_migrator_legacy_test_file_1');
+      const newDir = path.join(microEmuRoot, 'suite-acc-migrator-test-1');
+      try {
+        fs.mkdirSync(legacyDir, { recursive: true });
+        fs.writeFileSync(path.join(legacyDir, 'save.rs'), 'legacy-data');
+
+        const executedUpdates = [];
+        const fakePool = {
+          query: async (sql, params) => {
+            if (sql.includes('FROM accounts') && sql.includes('password')) {
+              return [[{ id: 'acc-migrator-test-1', password: 'plain_password' }]];
+            }
+            if (sql.includes('FROM accounts') && sql.includes('app_id')) {
+              return [[{ id: 'acc-migrator-test-1', username: 'migrator_legacy_test', file_id: 'file_1', app_id: 'avatar_migrator_legacy_test_file_1' }]];
+            }
+            if (sql.includes('FROM proxy_accounts')) {
+              return [[{ id: 'px-1', password: encrypt('already_enc') }]];
+            }
+            if (sql.startsWith('UPDATE')) {
+              executedUpdates.push({ sql, params });
+              return [{ affectedRows: 1 }];
+            }
+            return [[]];
+          }
+        };
+
+        const migrator = new DatabaseMigrator(null);
+        await migrator._encryptLegacyPlaintextPasswords(fakePool);
+        await migrator._migrateLegacyAccountAppIds(fakePool);
+
+        const pwdUpdate = executedUpdates.find((u) => u.sql.includes('UPDATE accounts SET password'));
+        assert.ok(pwdUpdate, 'Should update plaintext account password');
+        assert.strictEqual(pwdUpdate.params[0].startsWith('enc:'), true);
+
+        const appIdUpdate = executedUpdates.find((u) => u.sql.includes('UPDATE accounts SET app_id'));
+        assert.ok(appIdUpdate, 'Should update legacy app_id to account.id');
+        assert.strictEqual(appIdUpdate.params[0], 'acc-migrator-test-1');
+
+        assert.strictEqual(fs.existsSync(path.join(newDir, 'save.rs')), true);
+        assert.strictEqual(fs.existsSync(legacyDir), false);
+      } finally {
+        fs.rmSync(legacyDir, { recursive: true, force: true });
+        fs.rmSync(newDir, { recursive: true, force: true });
       }
     });
   });

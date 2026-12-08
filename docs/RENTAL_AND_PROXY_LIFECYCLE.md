@@ -4,6 +4,11 @@
 
 ---
 
+### Slot-Independent Rental & Security Rules
+- Each new rental always creates a brand-new `Account` row (`account.id` UUIDv7), preserving 100% of `EXPIRED` and `CANCELLED` history rows for auditability.
+- MicroEmulator RMS suites are isolated strictly by `app_id = account.id` (`.microemulator/suite-<account.id>/`), independent of `username`.
+- `accounts.password` and `proxies.password` are encrypted at rest in MySQL using `EncryptionService` (`AES-256-CBC`, `enc:<iv_hex>:<cipher_hex>`).
+
 ## 1. Slot Rental Lifecycle
 
 Every rented bot slot moves through an automated state machine ensuring deterministic resource allocation, strict game server balancing, and transactional refund safety.

@@ -274,7 +274,7 @@ class MultiBotManager extends EventEmitter {
           }
           if (!this.isAccountRunning(accId)) {
             const restoreAutoType = savedAutoStates[accId] || null;
-            await this.startAccount(accId, { restoreAutoType });
+            await this.startAccount(accId, { restoreAutoType, isServerRestore: true });
           }
         } catch (err) {
           console.error(`❌ Không thể khôi phục tài khoản [${accId}]:`, err.message);
@@ -481,12 +481,14 @@ class MultiBotManager extends EventEmitter {
 
     // 1. Fill from active process registry
     for (const [accId, rec] of Object.entries(activeBots)) {
-      const uptimeSec = rec.startTime ? Math.floor((Date.now() - rec.startTime) / 1000) : 0;
+      const sessionAnchor = rec.sessionStartedAt || rec.startTime;
+      const uptimeSec = sessionAnchor ? Math.max(0, Math.floor((Date.now() - sessionAnchor) / 1000)) : 0;
       statuses[accId] = {
         running: true,
         userId: rec.userId || null,
         pid: rec.pid,
         workerPid: rec.workerPid,
+        sessionStartedAt: sessionAnchor || null,
         uptimeSeconds: uptimeSec,
         accountState: rec.accountState || { state: 'online', message: 'Đang Treo Online', isError: false },
         autoState: rec.autoState || { isRunning: false, autoType: null, status: 'idle', message: '' },
