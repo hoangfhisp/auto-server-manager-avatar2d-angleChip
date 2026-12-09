@@ -615,24 +615,36 @@ class HttpServer {
         let closed = false;
         let inFlight = false;
         let wsClient = null;
-        wsClient = WsUpgradeHelper.upgradeSocket(
-          req,
-          socket,
-          { userId: decodedTicket.userId, role: decodedTicket.role },
-          () => {
+        if (!this.healthWsClients) {
+          this.healthWsClients = new Set();
+        }
+        const healthEntry = {
+          stop: () => {
             closed = true;
             if (healthTimer) {
               clearInterval(healthTimer);
               healthTimer = null;
             }
+            try { wsClient?.close?.(); } catch (_) {}
+            try { socket.destroy(); } catch (_) {}
+          }
+        };
+        wsClient = WsUpgradeHelper.upgradeSocket(
+          req,
+          socket,
+          { userId: decodedTicket.userId, role: decodedTicket.role },
+          () => {
+            this.healthWsClients.delete(healthEntry);
+            healthEntry.stop();
           }
         );
         if (wsClient) {
+          this.healthWsClients.add(healthEntry);
           const pushHealth = async () => {
             if (closed || inFlight) return;
             inFlight = true;
             try {
-              const snapshot = await this.biAnalyticsService.getIntegrationHealth();
+              const snapshot = await this.biAnalyticsService.getIntegrationsHealth();
               if (!closed) {
                 this.sseEventBus.sendToClient(wsClient, 'integrations-health', snapshot);
               }
@@ -755,6 +767,12 @@ class HttpServer {
       try {
         await this.multiBotManager.destroy();
       } catch (e) {}
+    }
+    if (this.healthWsClients && this.healthWsClients.size > 0) {
+      for (const entry of this.healthWsClients) {
+        try { entry.stop(); } catch (_) {}
+      }
+      this.healthWsClients.clear();
     }
     if (this.sseEventBus && typeof this.sseEventBus.destroy === 'function') {
       this.sseEventBus.destroy();

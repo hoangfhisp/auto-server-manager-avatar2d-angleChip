@@ -194,26 +194,34 @@ async function readBatteryInfoRaw() {
 }
 
 /**
- * Snapshot total non-loopback RX/TX bytes.
+ * Snapshot RX/TX bytes for the selected interface (Linux/Android) or host-wide (Windows netstat -e).
  */
-async function snapshotNetworkBytes() {
+async function snapshotNetworkBytes(targetIfaceName = null) {
   if (process.platform === 'linux' || process.platform === 'android') {
     try {
       const raw = await fs.promises.readFile('/proc/net/dev', 'utf8');
-      let rx = 0;
-      let tx = 0;
+      const virtualPattern = /(radmin|vpn|vmware|virtualbox|vbox|hyper-v|vethernet|hamachi|zerotier|tailscale|docker|tun|tap|br-|veth)/i;
+      let fallbackRx = 0;
+      let fallbackTx = 0;
       for (const line of raw.split('\n').slice(2)) {
         const trimmed = line.trim();
         if (!trimmed || trimmed.startsWith('lo:')) continue;
         const colonIdx = trimmed.indexOf(':');
         if (colonIdx === -1) continue;
+        const iface = trimmed.slice(0, colonIdx).trim();
         const fields = trimmed.slice(colonIdx + 1).trim().split(/\s+/);
-        if (fields.length >= 9) {
-          rx += Number(fields[0]) || 0;
-          tx += Number(fields[8]) || 0;
+        if (fields.length < 9) continue;
+        const rx = Number(fields[0]) || 0;
+        const tx = Number(fields[8]) || 0;
+        if (targetIfaceName && iface === targetIfaceName) {
+          return { rx, tx, ts: Date.now(), iface };
+        }
+        if (!virtualPattern.test(iface)) {
+          fallbackRx += rx;
+          fallbackTx += tx;
         }
       }
-      return { rx, tx, ts: Date.now() };
+      return { rx: fallbackRx, tx: fallbackTx, ts: Date.now(), iface: 'host' };
     } catch (_) {
       return null;
     }
@@ -224,7 +232,7 @@ async function snapshotNetworkBytes() {
     if (out) {
       const match = out.match(/Bytes\s+(\d+)\s+(\d+)/i);
       if (match) {
-        return { rx: Number(match[1]) || 0, tx: Number(match[2]) || 0, ts: Date.now() };
+        return { rx: Number(match[1]) || 0, tx: Number(match[2]) || 0, ts: Date.now(), iface: 'host' };
       }
     }
   }
@@ -399,12 +407,13 @@ async function collectSystemTelemetry(options = {}) {
   _prevProcCpu = procEnd;
   _prevCpuSampleTs = now;
 
+  const primaryInterface = getPrimaryInterface();
   const netStart = _prevNetSample;
   const battery = readBatteryInfo();
   const appDiskBytes = resolveAppDiskBytes();
 
   const [netEnd, cpuModel, deviceName, botStats, diskRaw] = await Promise.all([
-    snapshotNetworkBytes(),
+    snapshotNetworkBytes(primaryInterface.name),
     resolveCpuModel(),
     resolveDeviceName(),
     readBotProcessesStats(botPids),
@@ -467,7 +476,7 @@ async function collectSystemTelemetry(options = {}) {
   let rxBytesPerSec = 0;
   let txBytesPerSec = 0;
   if (netEnd) {
-    if (netStart && netEnd.ts > netStart.ts && (netEnd.ts - netStart.ts <= 15000)) {
+    if (netStart && netStart.iface === netEnd.iface && netEnd.ts > netStart.ts && (netEnd.ts - netStart.ts <= 15000)) {
       const elapsedSec = (netEnd.ts - netStart.ts) / 1000;
       rxBytesPerSec = Math.max(0, Math.round((netEnd.rx - netStart.rx) / elapsedSec));
       txBytesPerSec = Math.max(0, Math.round((netEnd.tx - netStart.tx) / elapsedSec));
@@ -505,7 +514,7 @@ async function collectSystemTelemetry(options = {}) {
     disk,
     battery,
     network: {
-      ...getPrimaryInterface(),
+      ...primaryInterface,
       rxBytesPerSec,
       txBytesPerSec
     }

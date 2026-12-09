@@ -212,13 +212,17 @@ window.DashboardPage = function DashboardPage() {
         if (cancelled) return;
         try {
           const res = await window.adminBiService?.getIntegrationsHealth?.();
-          if (!cancelled && res && res.success) {
-            setHealthData(res.data || res);
-            setHealthLive(true);
-            lastHealthFetchRef.current = Date.now();
+          if (!cancelled) {
+            if (res && res.success) {
+              setHealthData(res.data || res);
+              setHealthLive(true);
+              lastHealthFetchRef.current = Date.now();
+            } else {
+              setHealthLive(false);
+            }
           }
         } catch (_) {
-          // Ignore transient polling errors
+          if (!cancelled) setHealthLive(false);
         }
       };
       pollOnce();
@@ -262,10 +266,16 @@ window.DashboardPage = function DashboardPage() {
             }
           };
           ws.onerror = () => {
-            if (!cancelled && !wsGotMessage) startFallbackPolling();
+            if (!cancelled) {
+              setHealthLive(false);
+              startFallbackPolling();
+            }
           };
           ws.onclose = () => {
-            if (!cancelled && !wsGotMessage) startFallbackPolling();
+            if (!cancelled) {
+              setHealthLive(false);
+              startFallbackPolling();
+            }
           };
         } catch (_) {
           startFallbackPolling();
