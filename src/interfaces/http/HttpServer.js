@@ -605,6 +605,49 @@ class HttpServer {
         WsUpgradeHelper.rejectSocket(socket, 401, ticketErr.message || 'WebSocket ticket không hợp lệ hoặc đã hết hạn!');
         return;
       }
+      const channel = parsedUrl.query?.channel;
+      if (channel === 'health') {
+        if (String(decodedTicket.role || '').toUpperCase() !== 'ADMIN') {
+          WsUpgradeHelper.rejectSocket(socket, 403, 'Chỉ Admin mới có quyền theo dõi sức khỏe hệ thống!');
+          return;
+        }
+        let healthTimer = null;
+        let closed = false;
+        let inFlight = false;
+        let wsClient = null;
+        wsClient = WsUpgradeHelper.upgradeSocket(
+          req,
+          socket,
+          { userId: decodedTicket.userId, role: decodedTicket.role },
+          () => {
+            closed = true;
+            if (healthTimer) {
+              clearInterval(healthTimer);
+              healthTimer = null;
+            }
+          }
+        );
+        if (wsClient) {
+          const pushHealth = async () => {
+            if (closed || inFlight) return;
+            inFlight = true;
+            try {
+              const snapshot = await this.biAnalyticsService.getIntegrationHealth();
+              if (!closed) {
+                this.sseEventBus.sendToClient(wsClient, 'integrations-health', snapshot);
+              }
+            } catch (_) {
+              // Ignore transient probe errors during live tick
+            } finally {
+              inFlight = false;
+            }
+          };
+          pushHealth();
+          healthTimer = setInterval(pushHealth, 2000);
+          if (typeof healthTimer.unref === 'function') healthTimer.unref();
+        }
+        return;
+      }
       let wsClient = null;
       wsClient = WsUpgradeHelper.upgradeSocket(
         req,
