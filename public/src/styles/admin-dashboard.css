@@ -574,6 +574,181 @@
 /* ==========================================================================
    INTEGRATIONS HEALTH & DATA QUALITY TRACKER
    ========================================================================== */
+.integration-health-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.integration-health-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.integration-health-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.integration-health-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.integration-health-section-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.integration-health-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.integration-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.legend-dot.is-sys {
+  background: var(--apple-blue, #0a84ff);
+}
+
+.legend-dot.is-app {
+  background: #10b981;
+}
+
+.legend-dot.is-free {
+  background: rgba(100, 116, 139, 0.55);
+}
+
+.integration-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.integration-live-pill.is-live {
+  background: rgba(48, 209, 88, 0.14);
+  color: var(--apple-green, #30d158);
+  border: 1px solid rgba(48, 209, 88, 0.32);
+}
+
+.integration-live-pill.is-connecting {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text-secondary);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+}
+
+.integration-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.integration-live-pill.is-live .integration-live-dot {
+  animation: integration-live-pulse 1.5s infinite;
+}
+
+@keyframes integration-live-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+
+.integration-health-metric {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.integration-health-bar-svg {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: block;
+}
+
+.integration-health-bar-svg .bar-track {
+  fill: rgba(100, 116, 139, 0.38);
+}
+
+.integration-health-bar-svg .bar-sys.is-normal {
+  fill: var(--apple-blue, #0a84ff);
+}
+
+.integration-health-bar-svg .bar-sys.is-warn {
+  fill: var(--apple-orange, #ff9f0a);
+}
+
+.integration-health-bar-svg .bar-sys.is-danger {
+  fill: var(--apple-red, #ff453a);
+}
+
+.integration-health-bar-svg .bar-app {
+  fill: #10b981;
+}
+
+.integration-health-meta-chunks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 3px;
+}
+
+.meta-chunk {
+  white-space: nowrap;
+}
+
+.battery-gauge-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.battery-gauge-wrap.is-charging,
+.battery-gauge-wrap.is-good {
+  color: var(--apple-green, #30d158);
+}
+
+.battery-gauge-wrap.is-warn {
+  color: var(--apple-orange, #ff9f0a);
+}
+
+.battery-gauge-wrap.is-low {
+  color: var(--apple-red, #ff453a);
+}
+
 .integrations-health-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
@@ -604,6 +779,8 @@
   font-size: 0.84rem;
   font-weight: 700;
   color: var(--text-primary);
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .integration-health-meta {
@@ -621,6 +798,8 @@
   font-size: 0.69rem;
   font-weight: 700;
   text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .integration-status-pill.is-ok {
