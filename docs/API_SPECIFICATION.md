@@ -298,7 +298,8 @@ Even if network retries cause payOS to deliver the same webhook multiple times o
 - `GET /api/admin/bi/users`
 - `GET /api/admin/bi/vouchers`
 - `GET /api/admin/bi/bots`
-- `GET /api/admin/integrations-health`
+- `GET /api/admin/integrations-health` — Integration probes (`mysql`, `payos`, `proxyVn`, `smtp`, `sse`, `botEngine`) + `system` hardware telemetry (CPU, RAM, Disk, Battery, Network throughput, and combined Web+Bot resource footprint).
+- `WS /api/ws?ticket=<ticket>&channel=health` (`ADMIN` only) — On-demand realtime `integrations-health` stream pushing every 2s while the System Health modal is open.
 - `GET /api/admin/bi/export?dataset=<dataset>&format=csv|json`
 
 ### Admin Governance & Data Quality (`ADMIN`)

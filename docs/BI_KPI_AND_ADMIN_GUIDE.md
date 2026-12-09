@@ -10,7 +10,7 @@ All endpoints require `ADMIN` role and support `?from=YYYY-MM-DD&to=YYYY-MM-DD&g
 - `GET /api/admin/bi/users` — User cohorts, active/banned counts, and `topSpenders`.
 - `GET /api/admin/bi/vouchers` — Voucher redemption rates and discount impact.
 - `GET /api/admin/bi/bots` — Bot runtime status, server distribution (`Hoàn Mỹ` / `Diệu Kỳ`).
-- `GET /api/admin/integrations-health` — Subsystem health probes (MySQL, PayOS, Proxy.vn, MicroEmulator, SSE).
+- `GET /api/admin/integrations-health` — Subsystem health probes (MySQL, PayOS, Proxy.vn, SMTP, SSE, Java Bot Engine) plus `system` hardware telemetry (CPU, RAM, Disk, Battery, Network, and combined Web+Bot footprint), streamed on-demand every 2s via `WS /api/ws?ticket=<ticket>&channel=health` while the System Health modal is open.
 - `GET /api/admin/bi/export?dataset=<name>&format=csv|json` — Streaming export (`transactions`, `users`, `rentals`, `audit-logs`, `proxy-migration-logs`, `revenue`) with UTF-8 BOM, RFC 4180 quoting, and CSV formula injection neutralization.
 
 ## 2. Admin Management & Governance
