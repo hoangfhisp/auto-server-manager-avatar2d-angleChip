@@ -1,6 +1,7 @@
 const config = require('../../../config');
 const { BadRequestException } = require('../../domain/errors');
 const { DateTimeUtil } = require('../../shared/utils/dateTime');
+const { collectSystemTelemetry } = require('../../shared/utils/systemTelemetry');
 
 const ALLOWED_GRANULARITIES = new Set(['day', 'week', 'month', 'year']);
 
@@ -199,7 +200,17 @@ class BiAnalyticsService {
       return { status: up ? 'UP' : 'DOWN', ok: up, runningBots: Number(s.runningCount || 0), activeInstances: Array.isArray(s.runningAccountIds) ? s.runningAccountIds.length : 0 };
     }, { status: 'DOWN', ok: false, runningBots: 0, activeInstances: 0 });
 
-    return { mysql, payos, proxyVn, smtp, sse, botEngine, checkedAt: DateTimeUtil.formatIso(new Date()) };
+    const rawStatuses = this._safeProbe(() => this.multiBotManager?.getAllStatuses?.(), {});
+    const instancesMap = rawStatuses?.instances && typeof rawStatuses.instances === 'object'
+      ? rawStatuses.instances
+      : (rawStatuses && typeof rawStatuses === 'object' ? rawStatuses : {});
+    const botPids = Object.values(instancesMap)
+      .filter((rec) => rec && rec.running && Number.isInteger(Number(rec.pid)) && Number(rec.pid) > 0)
+      .map((rec) => Number(rec.pid));
+
+    const system = await collectSystemTelemetry({ botPids }).catch(() => null);
+
+    return { mysql, payos, proxyVn, smtp, sse, botEngine, system, checkedAt: DateTimeUtil.formatIso(new Date()) };
   }
 }
 

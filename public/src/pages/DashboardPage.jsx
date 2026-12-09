@@ -170,6 +170,7 @@ window.DashboardPage = function DashboardPage() {
     return () => window.removeEventListener('popstate', onPopState);
   }, [parseDashboardUrlParams, activeFileId, handleSwitchFile]);
 
+  const [healthLive, setHealthLive] = React.useState(false);
   const lastHealthFetchRef = React.useRef(0);
   const HEALTH_CACHE_TTL_MS = 60000;
 
@@ -192,6 +193,108 @@ window.DashboardPage = function DashboardPage() {
       loadHealthStatus(false);
     }
   }, [activeView, loadHealthStatus]);
+
+  // On-demand WebSocket stream: only connects while Sức Khỏe Tích Hợp Hệ Thống modal is open,
+  // with an automatic 2s HTTP polling fallback if WS is blocked or server hasn't restarted yet.
+  React.useEffect(() => {
+    if (!healthModalOpen || activeView !== 'admin') {
+      setHealthLive(false);
+      return undefined;
+    }
+    let cancelled = false;
+    let ws = null;
+    let pollTimer = null;
+    let wsGotMessage = false;
+
+    const startFallbackPolling = () => {
+      if (cancelled || pollTimer) return;
+      const pollOnce = async () => {
+        if (cancelled) return;
+        try {
+          const res = await window.adminBiService?.getIntegrationsHealth?.();
+          if (!cancelled) {
+            if (res && res.success) {
+              setHealthData(res.data || res);
+              setHealthLive(true);
+              lastHealthFetchRef.current = Date.now();
+            } else {
+              setHealthLive(false);
+            }
+          }
+        } catch (_) {
+          if (!cancelled) setHealthLive(false);
+        }
+      };
+      pollOnce();
+      pollTimer = setInterval(pollOnce, 2000);
+    };
+
+    const wsGuardTimer = setTimeout(() => {
+      if (!cancelled && !wsGotMessage) {
+        startFallbackPolling();
+      }
+    }, 2500);
+
+    if (typeof WebSocket !== 'undefined') {
+      (async () => {
+        try {
+          const ticketRes = await window.systemService?.issueSseTicket?.();
+          const ticket = ticketRes?.data?.ticket || ticketRes?.ticket;
+          if (!ticket || cancelled) {
+            startFallbackPolling();
+            return;
+          }
+          const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+          const wsUrl = `${proto}//${window.location.host}/api/ws?ticket=${encodeURIComponent(ticket)}&channel=health`;
+          ws = new WebSocket(wsUrl);
+          ws.onmessage = (event) => {
+            if (cancelled) return;
+            try {
+              const payload = JSON.parse(event.data);
+              if (payload && payload.event === 'integrations-health' && payload.data) {
+                wsGotMessage = true;
+                if (pollTimer) {
+                  clearInterval(pollTimer);
+                  pollTimer = null;
+                }
+                setHealthData(payload.data);
+                setHealthLive(true);
+                lastHealthFetchRef.current = Date.now();
+              }
+            } catch (_) {
+              // Ignore malformed frame
+            }
+          };
+          ws.onerror = () => {
+            if (!cancelled) {
+              setHealthLive(false);
+              startFallbackPolling();
+            }
+          };
+          ws.onclose = () => {
+            if (!cancelled) {
+              setHealthLive(false);
+              startFallbackPolling();
+            }
+          };
+        } catch (_) {
+          startFallbackPolling();
+        }
+      })();
+    } else {
+      startFallbackPolling();
+    }
+
+    return () => {
+      cancelled = true;
+      clearTimeout(wsGuardTimer);
+      if (pollTimer) clearInterval(pollTimer);
+      if (ws) {
+        try { ws.close(); } catch (_) {}
+      }
+      setHealthLive(false);
+    };
+  }, [healthModalOpen, activeView]);
 
   const healthIssues = React.useMemo(() => {
     if (!healthData) return [];
@@ -444,8 +547,7 @@ window.DashboardPage = function DashboardPage() {
             >
               <window.IntegrationHealthPanel
                 health={healthData}
-                loading={healthLoading}
-                onRefresh={() => loadHealthStatus(true)}
+                isLive={healthLive}
               />
             </window.ModalBase>
           )}
