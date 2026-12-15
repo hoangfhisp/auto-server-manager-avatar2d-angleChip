@@ -345,6 +345,9 @@ public class AvatarModAdapter {
         if (cl == null)
             return null;
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
         if (schema == null || schema.dialogContainerClass == null)
             return null;
         try {
@@ -604,6 +607,9 @@ public class AvatarModAdapter {
             return;
         cancelModAutoReconnect();
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
         if (schema == null || schema.networkClassName == null)
             return;
         try {
@@ -681,6 +687,9 @@ public class AvatarModAdapter {
         }
 
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
         cancelModAutoReconnect();
         farmPlotDataStale = true;
         // Bảo vệ tuyệt đối: Nếu socket đang sống và nhân vật đã ở trong game, KHÔNG reset socket / không đăng nhập đè gây văng nick!
@@ -691,6 +700,7 @@ public class AvatarModAdapter {
 
         forceResetNetworkSocket();
         cancelModAutoReconnect();
+        pauseTaskControllerCoinTracker(cl, schema);
         sessionBaselineCoins = -1; // Reset mốc xu ban đầu khi bắt đầu phiên đăng nhập mới
 
         String finalUser = (username != null && !username.isEmpty()) ? username : "";
@@ -895,6 +905,9 @@ public class AvatarModAdapter {
         try {
             ClassLoader cl = getClassLoader();
             ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
             if (cl == null || schema == null || schema.networkClassName == null) {
                 return "cl_or_schema_null";
             }
@@ -1090,6 +1103,9 @@ public class AvatarModAdapter {
         }
 
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
         Boolean socketConnected = getSocketConnectionStatus(cl, schema);
 
         // 1. Kiểm tra socket thực tế: Nếu socket đã đóng (!socketConnected) -> Chắc chắn 100% mất kết nối
@@ -1243,6 +1259,9 @@ public class AvatarModAdapter {
             return null;
 
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
         String pointerType = (schema.dialogPointerType != null && !schema.dialogPointerType.isEmpty())
                 ? schema.dialogPointerType
                 : "bt";
@@ -1306,6 +1325,9 @@ public class AvatarModAdapter {
             return null;
 
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
         String dialogClsName = schema.dialogClass != null ? schema.dialogClass : "s";
         try {
             Class<?> containerCls = cl.loadClass(schema.dialogContainerClass);
@@ -1475,6 +1497,9 @@ public class AvatarModAdapter {
             return;
 
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
         if (schema.canvasClasses == null)
             return;
 
@@ -1536,6 +1561,9 @@ public class AvatarModAdapter {
         ClassLoader cl = getClassLoader();
         if (cl != null) {
             ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
             if (schema.dialogContainerClass != null) {
                 try {
                     Class<?> containerCls = cl.loadClass(schema.dialogContainerClass);
@@ -1581,6 +1609,9 @@ public class AvatarModAdapter {
         }
 
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
 
         // 3.0. Vùng/Khu hiện tại trong game (Current Zone)
         if (schema.zoneClassName != null) {
@@ -1939,6 +1970,9 @@ public class AvatarModAdapter {
         if (cl == null)
             return;
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
         try {
             Class<?> aQCls = cl.loadClass(schema.upThueClassName);
             for (String mName : new String[] { "class", "void", "byte" }) {
@@ -2586,6 +2620,9 @@ public class AvatarModAdapter {
         if (cl == null)
             return;
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
         if (schema == null || schema.playerContainerClasses == null)
             return;
         for (String containerName : schema.playerContainerClasses) {
@@ -3155,6 +3192,9 @@ public class AvatarModAdapter {
             return;
 
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
 
         int mode = extractJsonInt(jsonStr, "mode", 0);
         int animal = extractJsonInt(jsonStr, "animal", 3);
@@ -3225,6 +3265,9 @@ public class AvatarModAdapter {
             return;
 
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
 
         boolean sellOreOnFull = extractJsonBool(jsonStr, "sellOreOnFull", true);
         boolean autoFarm = extractJsonBool(jsonStr, "autoFarm", true);
@@ -3290,6 +3333,9 @@ public class AvatarModAdapter {
             return;
 
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
 
         int mapType = extractJsonInt(jsonStr, "mapType", 0);
         int rodType = extractJsonInt(jsonStr, "rodType", 0);
@@ -3373,6 +3419,9 @@ public class AvatarModAdapter {
             return;
 
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
 
         int sellIntervalMinutes = extractJsonInt(jsonStr, "sellIntervalMinutes", 15);
         int delayMs = extractJsonInt(jsonStr, "delayMs", 100);
@@ -3417,6 +3466,9 @@ public class AvatarModAdapter {
             return;
 
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
 
         try {
             Class<?> aQCls = cl.loadClass(schema.upThueClassName);
@@ -3463,6 +3515,9 @@ public class AvatarModAdapter {
             return;
 
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
 
         try {
             Class<?> aQCls = cl.loadClass(schema.upThueClassName);
@@ -3506,6 +3561,48 @@ public class AvatarModAdapter {
     // =========================================================================
     // 5. ĐIỀU KHIỂN TIẾN TRÌNH AUTO (START / STOP / MONITOR VIA SCHEMA)
     // =========================================================================
+
+    /**
+     * Pauses ChipMix bX coin-delta tracker and resets its previous-coin sentinel to -1
+     * before login/reconnect so transient 0-coin login frames never subtract -xuBanDau.
+     */
+    public static void pauseTaskControllerCoinTracker(ClassLoader cl, ModSchema schema) {
+        if (cl == null || schema == null || schema.taskControllerClassName == null)
+            return;
+        if (schema != ModSchema.CHIP_MIX && !"Bản ChipMix Full (build13)".equals(schema.name)) {
+            return;
+        }
+        try {
+            Class<?> taskCtrlCls = cl.loadClass(schema.taskControllerClassName);
+            Object ctrlInst = null;
+            Field boolRunF = null;
+            Field prevCoinsF = null;
+
+            for (Field f : taskCtrlCls.getDeclaredFields()) {
+                int mods = f.getModifiers();
+                if (java.lang.reflect.Modifier.isStatic(mods)) {
+                    if (f.getType().equals(taskCtrlCls)) {
+                        f.setAccessible(true);
+                        ctrlInst = f.get(null);
+                    } else if (f.getType().equals(boolean.class)) {
+                        f.setAccessible(true);
+                        boolRunF = f;
+                    }
+                } else if (f.getName().equals("do") && f.getType().equals(int.class)) {
+                    f.setAccessible(true);
+                    prevCoinsF = f;
+                }
+            }
+
+            if (boolRunF != null) {
+                boolRunF.setBoolean(null, false);
+            }
+            if (ctrlInst != null && prevCoinsF != null) {
+                prevCoinsF.setInt(ctrlInst, -1);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
 
     public static void ensureTaskControllerRunning(ClassLoader cl, ModSchema schema) {
         if (cl == null || schema == null || schema.taskControllerClassName == null)
@@ -3655,6 +3752,9 @@ public class AvatarModAdapter {
         }
 
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
 
         try {
             Class<?> taskCtrlCls = cl.loadClass(schema.taskControllerClassName);
@@ -4036,6 +4136,9 @@ public class AvatarModAdapter {
             return;
 
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
         AutoTaskInfo curTask = getActiveAutoTask();
 
         // 1. Nếu đang có Subtask chạy (isSubTask == true) và người dùng yêu cầu dừng
@@ -4114,6 +4217,9 @@ public class AvatarModAdapter {
             return null;
 
         ModSchema schema = getCurrentSchema();
+        if (schema == ModSchema.CHIP_MIX && !isPlayerInWorld(cl, schema)) {
+            pauseTaskControllerCoinTracker(cl, schema);
+        }
 
         try {
             Class<?> taskCtrlCls = cl.loadClass(schema.taskControllerClassName);

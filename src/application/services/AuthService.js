@@ -462,6 +462,10 @@ class AuthService {
       throw new ForbiddenException('Tài khoản của bạn đã bị khóa hoặc chưa kích hoạt!');
     }
 
+    // Update last login timestamp when restoring/rotating session via refresh token
+    await this.userRepo.updateLastLogin(user.id);
+    user.lastLoginAt = DateTimeUtil.formatIso(new Date());
+
     const newAccessToken = this.jwtService.generateAccessToken(user);
     const newRefreshToken = await this._issueRefreshToken(user, false);
 
