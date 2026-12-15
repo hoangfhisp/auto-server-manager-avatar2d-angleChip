@@ -478,9 +478,9 @@ async function collectSystemTelemetry(options = {}) {
 
   const appCpuPercent = Number(Math.min(maxClamp, nodeCpuPercent + botCpuPercent).toFixed(2));
   if (!hasCpuTicks) {
-    const load1 = os.loadavg()[0] || 0;
-    const loadBasedPercent = Math.min(100, Math.max(0, (load1 / cores) * 100));
-    cpuUsagePercent = Number(Math.max(appCpuPercent, loadBasedPercent).toFixed(1));
+    // Android SELinux blocks /proc/stat and os.loadavg() includes D-state kernel/modem threads (~20+),
+    // so use actual measured Web+Bot CPU% (nodeCpuPercent + botCpuPercent) instead of loadavg.
+    cpuUsagePercent = Number(Math.min(100, appCpuPercent).toFixed(1));
   }
 
   const totalMem = os.totalmem();
