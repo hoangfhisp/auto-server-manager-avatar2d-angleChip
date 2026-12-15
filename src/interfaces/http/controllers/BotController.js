@@ -26,7 +26,7 @@ class BotController {
   }
 
   async getStatus(req, res, sendJson) {
-    const isAdmin = Boolean(req.user && String(req.user.role || '').toUpperCase() === 'ADMIN');
+    const isAdmin = Boolean(req.isPasswordSession || (req.user && String(req.user.role || '').toUpperCase() === 'ADMIN'));
     const requesterId = req.user && req.user.sub ? String(req.user.sub) : null;
     const botStatuses = this.multiBotManager.getAllStatuses();
 

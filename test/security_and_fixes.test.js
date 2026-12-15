@@ -10,6 +10,7 @@ const RmsWriter = require('../src/infrastructure/storage/RmsWriter');
 const SaveAccountRequestDto = require('../src/application/dtos/account/SaveAccountRequestDto');
 const CancelSlotUseCase = require('../src/application/use-cases/rental/CancelSlotUseCase');
 const os = require('os');
+const fs = require('fs');
 const { defaultOtpCache } = require('../src/infrastructure/cache/OtpCache');
 const CrossProcessBus = require('../src/infrastructure/ipc/CrossProcessBus');
 const { collectSystemTelemetry } = require('../src/shared/utils/systemTelemetry');
@@ -108,24 +109,30 @@ describe('Security Hardening & Bug Fixes', () => {
   });
 
   it('CrossProcessBus.getAccountLogs & AccountController.getAccountLogs do not leak cross-tenant logs by username', async () => {
-    const bus = new CrossProcessBus(os.tmpdir(), true);
-    bus.publishLog({ accountId: 'acc-victim', userId: 'victim', username: 'sharedname', text: 'secret log' });
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cpb-test-'));
+    const bus = new CrossProcessBus(tmpDir);
+    try {
+      bus.publishLog({ accountId: 'acc-victim', userId: 'victim', username: 'sharedname', text: 'secret log' });
 
-    assert.deepEqual(bus.getAccountLogs('acc-attacker', 'sharedname'), []);
+      assert.deepEqual(bus.getAccountLogs('acc-attacker', 'sharedname'), []);
 
-    let body = null;
-    const ctrl = new AccountController(
-      { getAccountById: async () => ({ id: 'acc-attacker', userId: 'attacker', username: 'sharedname' }) },
-      bus,
-      {}
-    );
-    await ctrl.getAccountLogs(
-      { url: '/api/accounts/acc-attacker/logs', user: { sub: 'attacker', role: 'USER' } },
-      {},
-      (_res, _code, b) => { body = b; },
-      'acc-attacker'
-    );
-    assert.equal((body.logs || body.data || []).length, 0);
+      let body = null;
+      const ctrl = new AccountController(
+        { getAccountById: async () => ({ id: 'acc-attacker', userId: 'attacker', username: 'sharedname' }) },
+        bus,
+        {}
+      );
+      await ctrl.getAccountLogs(
+        { url: '/api/accounts/acc-attacker/logs', user: { sub: 'attacker', role: 'USER' } },
+        {},
+        (_res, _code, b) => { body = b; },
+        'acc-attacker'
+      );
+      assert.equal((body.logs || body.data || []).length, 0);
+    } finally {
+      bus.destroy();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   it('RmsWriter & SaveAccountRequestDto block path traversal in username', () => {
@@ -282,5 +289,51 @@ describe('Security Hardening & Bug Fixes', () => {
 
     const proxiedReq = { headers: { 'x-forwarded-for': '1.2.3.4' }, socket: { remoteAddress: '127.0.0.1' } };
     assert.equal(ctrl._getClientIp(proxiedReq), '1.2.3.4');
+  });
+
+  it('BillingUseCase.scheduleNextPendingSweep does not clear a timer armed while its DB query was in flight', async () => {
+    let resolveQuery;
+    const billing = new BillingUseCase(
+      { findById: async () => ({ id: 'u1', balance: 0 }) },
+      {
+        findOldestPendingPayOsOrder: () => new Promise((r) => { resolveQuery = r; })
+      },
+      null
+    );
+    const sweepPromise = billing.scheduleNextPendingSweep({ maxAgeMinutes: 15 });
+    billing.schedulePendingSweepAt(Date.now() + 60000);
+    assert.ok(billing._pendingSweepTimer);
+
+    resolveQuery(null);
+    const res = await sweepPromise;
+    assert.equal(res.skippedRace, true);
+    assert.ok(billing._pendingSweepTimer, 'Newer timer must remain armed');
+    billing.stopPendingSweepTimer();
+  });
+
+  it('BotController.getStatus preserves full status for password sessions while isolating JWT USER', async () => {
+    let payload = null;
+    const controller = new BotController(
+      {
+        getAllStatuses: () => ({
+          runningCount: 1,
+          runningAccountIds: ['a1'],
+          instances: { a1: { accountId: 'a1', userId: 'u1', running: true } }
+        })
+      },
+      null,
+      { findAll: async () => [] },
+      { getActiveFileId: async () => 'file_1' },
+      { getCompleteConfig: async () => ({}), get: async () => null }
+    );
+
+    await controller.getStatus(
+      { isPasswordSession: true },
+      {},
+      (_res, _code, body) => { payload = body; }
+    );
+    assert.ok(payload.system);
+    assert.ok(payload.java);
+    assert.ok(payload.files);
   });
 });

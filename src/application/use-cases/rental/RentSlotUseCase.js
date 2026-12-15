@@ -348,7 +348,7 @@ class RentSlotUseCase {
       const v = await this.voucherRepo.findByCode(voucherCode);
       if (v) {
         if (typeof v.assertApplicable === 'function') {
-          v.assertApplicable({ plan: effectivePlan, action: 'RENEWAL', durationMonths: months, orderAmount: amountAfterDurationDiscount });
+          v.assertApplicable({ plan: targetPlanKey, action: 'RENEWAL', durationMonths: months, orderAmount: amountAfterDurationDiscount });
         } else if (!v.isValid()) {
           throw new BadRequestException(`Mã giảm giá [${voucherCode}] không tồn tại hoặc đã hết hạn!`);
         }

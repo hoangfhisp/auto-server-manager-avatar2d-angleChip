@@ -144,8 +144,11 @@ window.RentSlotModal = function RentSlotModal({
   const isBalanceSufficient = currentBalance >= finalPrice;
   const remainingBalanceAfter = currentBalance - finalPrice;
 
-  // Clear applied voucher if user switches plan or duration so stale discounts never persist
+  const voucherReqIdRef = React.useRef(0);
+
+  // Clear applied voucher & invalidate in-flight checkVoucher responses if user switches plan or duration
   React.useEffect(() => {
+    voucherReqIdRef.current += 1;
     setAppliedVoucher(null);
     setVoucherError('');
   }, [selectedPlan, selectedMonths]);
@@ -153,6 +156,7 @@ window.RentSlotModal = function RentSlotModal({
   // Handle Apply Voucher
   const handleApplyVoucher = async () => {
     if (!voucherCode.trim()) return;
+    const reqId = ++voucherReqIdRef.current;
     setCheckingVoucher(true);
     setVoucherError('');
     try {
@@ -162,6 +166,7 @@ window.RentSlotModal = function RentSlotModal({
           action: isRenewMode ? 'RENEWAL' : 'RENTAL',
           durationMonths: selectedMonths
         });
+        if (voucherReqIdRef.current !== reqId) return;
         if (res && res.success && res.data && res.data.isValid) {
           setAppliedVoucher(res.data);
           setVoucherError('');
@@ -172,11 +177,14 @@ window.RentSlotModal = function RentSlotModal({
         }
       }
     } catch (err) {
+      if (voucherReqIdRef.current !== reqId) return;
       setAppliedVoucher(null);
       const errorMsg = err?.response?.data?.message || err?.message || 'Mã voucher không hợp lệ hoặc đã hết hạn!';
       setVoucherError(errorMsg);
     } finally {
-      setCheckingVoucher(false);
+      if (voucherReqIdRef.current === reqId) {
+        setCheckingVoucher(false);
+      }
     }
   };
 

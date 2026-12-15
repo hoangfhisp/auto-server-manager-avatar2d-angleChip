@@ -31,9 +31,11 @@ class BillingUseCase {
     this._pendingSweepTimer = null;
     this._pendingSweepTargetMs = null;
     this._pendingSweepFailures = 0;
+    this._pendingSweepEpoch = 0;
   }
 
   stopPendingSweepTimer() {
+    this._pendingSweepEpoch += 1;
     if (this._pendingSweepTimer) {
       clearTimeout(this._pendingSweepTimer);
       this._pendingSweepTimer = null;
@@ -90,12 +92,16 @@ class BillingUseCase {
   }
 
   async scheduleNextPendingSweep({ maxAgeMinutes = 15 } = {}) {
+    const epochAtStart = this._pendingSweepEpoch;
     const ageMs = Math.max(1, Number(maxAgeMinutes) || 15) * 60 * 1000;
     let earliestMs = Infinity;
     let pendingCount = 0;
 
     if (this.transactionRepo && typeof this.transactionRepo.findOldestPendingPayOsOrder === 'function') {
       const oldest = await this.transactionRepo.findOldestPendingPayOsOrder();
+      if (this._pendingSweepEpoch !== epochAtStart) {
+        return { scheduled: true, skippedRace: true };
+      }
       if (!oldest) {
         this.stopPendingSweepTimer();
         return { scheduled: false, pendingCount: 0 };
@@ -104,6 +110,9 @@ class BillingUseCase {
       earliestMs = oldest.createdAt ? new Date(oldest.createdAt).getTime() : Date.now();
     } else {
       const pending = await this._listPendingPayOsTransactions();
+      if (this._pendingSweepEpoch !== epochAtStart) {
+        return { scheduled: true, skippedRace: true };
+      }
       if (pending.length === 0) {
         this.stopPendingSweepTimer();
         return { scheduled: false, pendingCount: 0 };
@@ -158,12 +167,22 @@ class BillingUseCase {
     ]);
 
     const staleCutoffMs = Date.now() - 15 * 60 * 1000;
-    const hasStalePending = txs.some((t) =>
+    const staleOnPage = txs.filter((t) =>
       t && t.type === 'TOPUP' && String(t.status).toUpperCase() === 'PENDING' &&
       t.orderCode && t.createdAt && new Date(t.createdAt).getTime() <= staleCutoffMs
     );
-    if (hasStalePending) {
-      await this.cleanupStalePendingPayOsOrders({ maxAgeMinutes: 15 }).catch(() => {});
+    if (staleOnPage.length > 0) {
+      let timeoutHandle = null;
+      const boundedReconcile = Promise.race([
+        Promise.allSettled(staleOnPage.slice(0, 5).map((tx) => this._reconcileSinglePendingOrder(tx))),
+        new Promise((resolve) => {
+          timeoutHandle = setTimeout(resolve, 3000);
+          if (timeoutHandle.unref) timeoutHandle.unref();
+        })
+      ]).finally(() => {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
+      });
+      await boundedReconcile.catch(() => {});
       [txs, total] = await Promise.all([
         this.transactionRepo.findByUserId(userId, { limit, offset, types }),
         this.transactionRepo.countByUserId(userId, types)
@@ -866,6 +885,34 @@ class BillingUseCase {
     };
   }
 
+  async _reconcileSinglePendingOrder(tx) {
+    let gwStatus = null;
+    if (this.payOsService && typeof this.payOsService.getPaymentLinkInformation === 'function') {
+      try {
+        const info = await this.payOsService.getPaymentLinkInformation(tx.orderCode);
+        gwStatus = String(info?.status || '').toUpperCase();
+      } catch (_) {
+        gwStatus = null;
+      }
+    }
+
+    if (gwStatus === 'PAID') {
+      await this.verifyAndCompletePayOsOrder({ orderCode: tx.orderCode, userId: tx.userId });
+      return 'settled';
+    }
+
+    if (this.payOsService && typeof this.payOsService.cancelPaymentLink === 'function' && gwStatus !== 'CANCELLED' && gwStatus !== 'EXPIRED') {
+      await this.payOsService.cancelPaymentLink(tx.orderCode, 'Hết hạn thanh toán').catch(() => {});
+    }
+
+    if (typeof this.transactionRepo.claimPendingTransaction === 'function') {
+      const ok = await this.transactionRepo.claimPendingTransaction(tx.id, { status: 'CANCELLED' });
+      return ok ? 'cancelled' : 'noop';
+    }
+    await this.transactionRepo.update(tx.id, { status: 'CANCELLED' });
+    return 'cancelled';
+  }
+
   /**
    * Automatically checks & resolves stale PENDING PayOS orders older than maxAgeMinutes:
    * - If PayOS reports PAID -> settles & credits wallet atomically (never drops paid orders).
@@ -894,33 +941,9 @@ class BillingUseCase {
 
     for (const tx of staleOrders) {
       try {
-        let gwStatus = null;
-        if (this.payOsService && typeof this.payOsService.getPaymentLinkInformation === 'function') {
-          try {
-            const info = await this.payOsService.getPaymentLinkInformation(tx.orderCode);
-            gwStatus = String(info?.status || '').toUpperCase();
-          } catch (_) {
-            gwStatus = null;
-          }
-        }
-
-        if (gwStatus === 'PAID') {
-          await this.verifyAndCompletePayOsOrder({ orderCode: tx.orderCode, userId: tx.userId });
-          settled += 1;
-          continue;
-        }
-
-        if (this.payOsService && typeof this.payOsService.cancelPaymentLink === 'function' && gwStatus !== 'CANCELLED' && gwStatus !== 'EXPIRED') {
-          await this.payOsService.cancelPaymentLink(tx.orderCode, 'Hết hạn thanh toán').catch(() => {});
-        }
-
-        if (typeof this.transactionRepo.claimPendingTransaction === 'function') {
-          const ok = await this.transactionRepo.claimPendingTransaction(tx.id, { status: 'CANCELLED' });
-          if (ok) cancelled += 1;
-        } else {
-          await this.transactionRepo.update(tx.id, { status: 'CANCELLED' });
-          cancelled += 1;
-        }
+        const outcome = await this._reconcileSinglePendingOrder(tx);
+        if (outcome === 'settled') settled += 1;
+        else if (outcome === 'cancelled') cancelled += 1;
       } catch (err) {
         errors.push({ orderCode: tx.orderCode, message: err.message });
       }

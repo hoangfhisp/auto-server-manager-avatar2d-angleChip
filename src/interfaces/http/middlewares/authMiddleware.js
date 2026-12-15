@@ -76,6 +76,7 @@ function createAuthMiddleware(settingRepo, sendJson, userRepo = null) {
         } catch (e) {}
       }
       if (password && safeCompare(token, password)) {
+        req.isPasswordSession = true;
         return true;
       }
     }
