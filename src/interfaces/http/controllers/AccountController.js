@@ -455,20 +455,19 @@ class AccountController {
       }
 
       const allLogs = this.sseEventBus?.getAccountLogs
-        ? this.sseEventBus.getAccountLogs(accountId, account.username)
+        ? this.sseEventBus.getAccountLogs(accountId)
         : (this.sseEventBus?.getLogs ? this.sseEventBus.getLogs() : []);
 
       // Tối ưu hóa O(1) in-memory lookup: Lấy tối đa 300 dòng log sạch mới nhất trực tiếp từ bộ nhớ
       const accountLogs = [];
-      const cleanUsername = account.username ? String(account.username).toLowerCase() : null;
+      const requesterId = req.user && req.user.sub ? String(req.user.sub) : null;
 
       for (let i = allLogs.length - 1; i >= 0 && accountLogs.length < 300; i--) {
         const log = allLogs[i];
         if (!log) continue;
-        const matchesAccount = log.accountId === accountId ||
-          (cleanUsername && log.username && String(log.username).toLowerCase() === cleanUsername) ||
-          (cleanUsername && log.text && log.text.toLowerCase().includes(cleanUsername));
-        if (matchesAccount) {
+        const matchesAccount = String(log.accountId) === String(accountId);
+        const matchesOwner = isActualAdmin || !log.userId || (requesterId && String(log.userId) === requesterId);
+        if (matchesAccount && matchesOwner) {
           accountLogs.unshift(log);
         }
       }

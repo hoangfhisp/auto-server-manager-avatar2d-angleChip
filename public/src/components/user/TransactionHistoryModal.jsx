@@ -249,7 +249,7 @@ window.TransactionHistoryModal = function TransactionHistoryModal({
       case 'SUCCESS':
         return { label: 'Thành công', className: 'tx-status-badge tx-status-success' };
       case 'PENDING':
-        return { label: 'Chờ xử lý', className: 'tx-status-badge tx-status-pending' };
+        return { label: 'Chờ thanh toán', className: 'tx-status-badge tx-status-pending' };
       case 'FAILED':
         return { label: 'Thất bại', className: 'tx-status-badge tx-status-failed' };
       case 'CANCELLED':
@@ -332,6 +332,8 @@ window.TransactionHistoryModal = function TransactionHistoryModal({
                     const typeBadge = getTypeBadge(t.type);
                     const statusBadge = getStatusBadge(t.status);
                     const isPositive = t.amount > 0;
+                    const isInactiveTx = t.status === 'CANCELLED' || t.status === 'FAILED';
+                    const amountClass = isInactiveTx ? 'tx-amount-muted' : (isPositive ? 'tx-amount-pos' : 'tx-amount-neg');
                     const dateStr = formatDateTime(t.createdAt);
                     return (
                       <tr key={t.id} className="tx-tr-row">
@@ -346,7 +348,7 @@ window.TransactionHistoryModal = function TransactionHistoryModal({
                           <div className="tx-desc-text">{t.description || 'Giao dịch hệ thống'}</div>
                           {renderTxExtraMeta(t)}
                         </td>
-                        <td className={`tx-td-amount ${isPositive ? 'tx-amount-pos' : 'tx-amount-neg'}`}>
+                        <td className={`tx-td-amount ${amountClass}`}>
                           {isPositive ? `+${formatMoney(t.amount)}` : formatMoney(t.amount)} đ
                         </td>
                         <td className="tx-td-after">
@@ -364,6 +366,8 @@ window.TransactionHistoryModal = function TransactionHistoryModal({
                 const typeBadge = getTypeBadge(t.type);
                 const statusBadge = getStatusBadge(t.status);
                 const isPositive = t.amount > 0;
+                const isInactiveTx = t.status === 'CANCELLED' || t.status === 'FAILED';
+                const amountClass = isInactiveTx ? 'tx-amount-muted' : (isPositive ? 'tx-amount-pos' : 'tx-amount-neg');
                 const dateStr = formatDateTime(t.createdAt);
                 return (
                   <div key={`mob-${t.id}`} className="tx-mobile-card">
@@ -372,7 +376,7 @@ window.TransactionHistoryModal = function TransactionHistoryModal({
                         <span className={typeBadge.className}>{typeBadge.label}</span>
                         <span className={statusBadge.className}>{statusBadge.label}</span>
                       </div>
-                      <strong className={`tx-mobile-amount ${isPositive ? 'tx-amount-pos' : 'tx-amount-neg'}`}>
+                      <strong className={`tx-mobile-amount ${amountClass}`}>
                         {isPositive ? `+${formatMoney(t.amount)}` : formatMoney(t.amount)} đ
                       </strong>
                     </div>

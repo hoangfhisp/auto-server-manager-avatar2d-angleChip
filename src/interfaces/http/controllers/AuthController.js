@@ -21,7 +21,14 @@ class AuthController {
   }
 
   _getClientIp(req) {
-    return req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown';
+    const remoteAddr = req.socket?.remoteAddress || 'unknown';
+    const isTrustedLocalProxy = remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1';
+    const trustProxy = isTrustedLocalProxy || process.env.TRUST_PROXY === 'true';
+    if (trustProxy) {
+      const forwarded = req.headers['x-forwarded-for']?.split(',')[0]?.trim();
+      if (forwarded) return forwarded;
+    }
+    return remoteAddr;
   }
 
   async register(req, res, sendJson, parseJsonBody) {
@@ -80,6 +87,11 @@ class AuthController {
 
   async login(req, res, sendJson, parseJsonBody) {
     try {
+      const clientIp = this._getClientIp(req);
+      const rateLimit = defaultRateLimiter.consume(`login:${clientIp}`, 20, 15 * 60 * 1000);
+      if (!rateLimit.isAllowed) {
+        throw new TooManyRequestsException(`Quá nhiều lần đăng nhập từ IP này! Vui lòng thử lại sau ${rateLimit.retryAfterSeconds} giây.`);
+      }
       const body = await parseJsonBody(req);
       const dto = new LoginUserRequestDto(body);
       const result = await this.authService.login(dto);
@@ -119,7 +131,10 @@ class AuthController {
         cookieHelper.setCookie(res, 'refreshToken', result.refreshToken);
       }
 
-      return sendJson(res, 200, ApiResponse.success(result, 'Làm mới token thành công!'));
+      return sendJson(res, 200, ApiResponse.success({
+        user: result.user,
+        accessToken: result.accessToken
+      }, 'Làm mới token thành công!'));
     } catch (err) {
       return this._sendError(res, sendJson, err);
     }

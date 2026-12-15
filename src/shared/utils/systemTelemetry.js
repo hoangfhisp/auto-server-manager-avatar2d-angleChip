@@ -41,7 +41,31 @@ function computeCpuPercent(start, end) {
 }
 
 let _cachedCpuModel = null;
+let _cachedCpuCores = null;
 let _cachedDeviceName = null;
+
+/**
+ * Resolve logical CPU core count (falls back to /proc/cpuinfo on Android when os.cpus() is empty).
+ */
+async function resolveCpuCores() {
+  if (_cachedCpuCores) return _cachedCpuCores;
+  const osCores = os.cpus().length;
+  if (osCores > 0) {
+    _cachedCpuCores = osCores;
+    return _cachedCpuCores;
+  }
+  try {
+    const raw = await fs.promises.readFile('/proc/cpuinfo', 'utf8');
+    const matches = raw.match(/^processor\s*:/gm);
+    if (matches && matches.length > 0) {
+      _cachedCpuCores = matches.length;
+      return _cachedCpuCores;
+    }
+  } catch (_) {
+    // Ignore on non-Linux
+  }
+  return 1;
+}
 
 /**
  * Read CPU model name (cached permanently after first lookup).
@@ -412,9 +436,10 @@ async function collectSystemTelemetry(options = {}) {
   const battery = readBatteryInfo();
   const appDiskBytes = resolveAppDiskBytes();
 
-  const [netEnd, cpuModel, deviceName, botStats, diskRaw] = await Promise.all([
+  const [netEnd, cpuModel, cores, deviceName, botStats, diskRaw] = await Promise.all([
     snapshotNetworkBytes(primaryInterface.name),
     resolveCpuModel(),
+    resolveCpuCores(),
     resolveDeviceName(),
     readBotProcessesStats(botPids),
     (async () => {
@@ -433,24 +458,30 @@ async function collectSystemTelemetry(options = {}) {
     })()
   ]);
 
-  const cores = Math.max(1, os.cpus().length);
-  const cpuUsagePercent = computeCpuPercent(cpuStart, cpuEnd);
+  const hasCpuTicks = cpuStart.length > 0 && cpuEnd.length > 0;
+  let cpuUsagePercent = hasCpuTicks ? computeCpuPercent(cpuStart, cpuEnd) : 0;
   const procCpuMicros = procStart && procEnd
     ? Math.max(0, (procEnd.user - procStart.user) + (procEnd.system - procStart.system))
     : 0;
-  const nodeCpuPercent = Number(Math.min(cpuUsagePercent, Math.max(0, (procCpuMicros / (elapsedMs * 1000 * cores)) * 100)).toFixed(2));
+  const maxClamp = hasCpuTicks ? cpuUsagePercent : 100;
+  const nodeCpuPercent = Number(Math.min(maxClamp, Math.max(0, (procCpuMicros / (elapsedMs * 1000 * cores)) * 100)).toFixed(2));
 
   let botCpuPercent = 0;
   if (botStats.count > 0 && _prevBotCpuSeconds !== null && _prevBotPidsKey === botPidsKey && (now - _prevBotCpuTs <= 15000)) {
     const botDeltaSec = Math.max(0, botStats.cpuSeconds - _prevBotCpuSeconds);
     const wallSec = Math.max(0.05, (Date.now() - _prevBotCpuTs) / 1000);
-    botCpuPercent = Number(Math.min(cpuUsagePercent, (botDeltaSec / (wallSec * cores)) * 100).toFixed(2));
+    botCpuPercent = Number(Math.min(maxClamp, (botDeltaSec / (wallSec * cores)) * 100).toFixed(2));
   }
   _prevBotCpuSeconds = botStats.cpuSeconds;
   _prevBotCpuTs = Date.now();
   _prevBotPidsKey = botPidsKey;
 
-  const appCpuPercent = Number(Math.min(cpuUsagePercent, nodeCpuPercent + botCpuPercent).toFixed(2));
+  const appCpuPercent = Number(Math.min(maxClamp, nodeCpuPercent + botCpuPercent).toFixed(2));
+  if (!hasCpuTicks) {
+    const load1 = os.loadavg()[0] || 0;
+    const loadBasedPercent = Math.min(100, Math.max(0, (load1 / cores) * 100));
+    cpuUsagePercent = Number(Math.max(appCpuPercent, loadBasedPercent).toFixed(1));
+  }
 
   const totalMem = os.totalmem();
   const freeMem = os.freemem();
@@ -498,6 +529,7 @@ async function collectSystemTelemetry(options = {}) {
       nodeUsagePercent: nodeCpuPercent,
       botUsagePercent: botCpuPercent,
       appUsagePercent: appCpuPercent,
+      estimated: !hasCpuTicks,
       loadAvg: os.loadavg().map((v) => Number(v.toFixed(2)))
     },
     memory: {

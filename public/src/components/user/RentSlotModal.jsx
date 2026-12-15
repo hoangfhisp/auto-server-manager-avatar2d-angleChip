@@ -8,6 +8,16 @@
  * - Auto-allocation confirmation
  * - Zero inline styles, strictly CSS classes.
  */
+let _cachedRentalPlans = null;
+let _cachedDurationDiscounts = null;
+
+const FALLBACK_RENTAL_PLANS = {
+  FISH: { name: 'Auto Câu Cá', priceMonth: 60000, desc: 'Gói chuyên biệt cho cần thủ, tối ưu hoá thời gian và lợi nhuận câu cá' },
+  UPXU: { name: 'Auto Up Kim Cương', priceMonth: 50000, desc: 'Gói tự động cày cuốc, đào khoáng sản và bán kim cương' },
+  FULL: { name: 'Full Auto', priceMonth: 90000, desc: 'Gói toàn năng hỗ trợ đầy đủ mọi hoạt động Auto Câu Cá, Đào KC & Farm' }
+};
+const FALLBACK_DURATION_DISCOUNTS = { 1: 0, 3: 10, 6: 20, 12: 30 };
+
 window.RentSlotModal = function RentSlotModal({
   onClose,
   onRented,
@@ -17,12 +27,10 @@ window.RentSlotModal = function RentSlotModal({
 }) {
   const isRenewMode = Boolean(accountToRenew);
 
-  const [plans, setPlans] = React.useState({
-    FISH: { name: 'Auto Câu Cá', priceMonth: 60000, desc: 'Gói chuyên biệt cho cần thủ, tối ưu hoá thời gian và lợi nhuận câu cá' },
-    UPXU: { name: 'Auto Up Kim Cương', priceMonth: 50000, desc: 'Gói tự động cày cuốc, đào khoáng sản và bán kim cương' },
-    FULL: { name: 'Full Auto', priceMonth: 90000, desc: 'Gói toàn năng hỗ trợ đầy đủ mọi hoạt động Auto Câu Cá, Đào KC & Farm' }
-  });
-  const [durationDiscounts, setDurationDiscounts] = React.useState({ 1: 0, 3: 10, 6: 20, 12: 30 });
+  const [plans, setPlans] = React.useState(() => _cachedRentalPlans || {});
+  const [durationDiscounts, setDurationDiscounts] = React.useState(() => _cachedDurationDiscounts || { 1: 0, 3: 0, 6: 0, 12: 0 });
+  const [loadingPlans, setLoadingPlans] = React.useState(() => !_cachedRentalPlans);
+  const [plansError, setPlansError] = React.useState('');
 
   const [username, setUsername] = React.useState(accountToRenew?.username || '');
   const [password, setPassword] = React.useState('');
@@ -48,19 +56,41 @@ window.RentSlotModal = function RentSlotModal({
 
   const { formatMoney } = window.formatters;
 
-  // Load plans & discounts from API
-  React.useEffect(() => {
-    async function fetchPlans() {
-      try {
-        if (window.rentalService) {
-          const res = await window.rentalService.getPlans();
-          if (res && res.data) {
-            if (res.data.plans) setPlans(res.data.plans);
-            if (res.data.durationDiscounts) setDurationDiscounts(res.data.durationDiscounts);
+  // Load plans & discounts from API (SWR: cached immediately on reopen, spinner on first load)
+  const fetchPlans = React.useCallback(async () => {
+    setPlansError('');
+    if (!_cachedRentalPlans) setLoadingPlans(true);
+    try {
+      if (window.rentalService) {
+        const res = await window.rentalService.getPlans();
+        if (res && res.success && res.data && res.data.plans && Object.keys(res.data.plans).length > 0) {
+          _cachedRentalPlans = res.data.plans;
+          setPlans(res.data.plans);
+          const keys = Object.keys(res.data.plans);
+          if (!res.data.plans[selectedPlan]) {
+            setSelectedPlan(keys[0]);
           }
+          if (res.data.durationDiscounts) {
+            _cachedDurationDiscounts = res.data.durationDiscounts;
+            setDurationDiscounts(res.data.durationDiscounts);
+          }
+          setPlansError('');
+        } else if (!_cachedRentalPlans) {
+          setPlansError(res?.message || 'Không thể tải bảng giá gói bot. Vui lòng thử lại!');
         }
-      } catch (e) {}
+      } else if (!_cachedRentalPlans) {
+        setPlansError('Dịch vụ thuê bot chưa sẵn sàng!');
+      }
+    } catch (e) {
+      if (!_cachedRentalPlans) {
+        setPlansError(e?.message || 'Không thể kết nối máy chủ để tải bảng giá!');
+      }
+    } finally {
+      setLoadingPlans(false);
     }
+  }, [selectedPlan]);
+
+  React.useEffect(() => {
     fetchPlans();
   }, []);
 
@@ -114,14 +144,29 @@ window.RentSlotModal = function RentSlotModal({
   const isBalanceSufficient = currentBalance >= finalPrice;
   const remainingBalanceAfter = currentBalance - finalPrice;
 
+  const voucherReqIdRef = React.useRef(0);
+
+  // Clear applied voucher & invalidate in-flight checkVoucher responses if user switches plan or duration
+  React.useEffect(() => {
+    voucherReqIdRef.current += 1;
+    setAppliedVoucher(null);
+    setVoucherError('');
+  }, [selectedPlan, selectedMonths]);
+
   // Handle Apply Voucher
   const handleApplyVoucher = async () => {
     if (!voucherCode.trim()) return;
+    const reqId = ++voucherReqIdRef.current;
     setCheckingVoucher(true);
     setVoucherError('');
     try {
       if (window.billingService) {
-        const res = await window.billingService.checkVoucher(voucherCode.trim(), amountAfterDuration);
+        const res = await window.billingService.checkVoucher(voucherCode.trim(), amountAfterDuration, {
+          plan: selectedPlan,
+          action: isRenewMode ? 'RENEWAL' : 'RENTAL',
+          durationMonths: selectedMonths
+        });
+        if (voucherReqIdRef.current !== reqId) return;
         if (res && res.success && res.data && res.data.isValid) {
           setAppliedVoucher(res.data);
           setVoucherError('');
@@ -132,11 +177,14 @@ window.RentSlotModal = function RentSlotModal({
         }
       }
     } catch (err) {
+      if (voucherReqIdRef.current !== reqId) return;
       setAppliedVoucher(null);
       const errorMsg = err?.response?.data?.message || err?.message || 'Mã voucher không hợp lệ hoặc đã hết hạn!';
       setVoucherError(errorMsg);
     } finally {
-      setCheckingVoucher(false);
+      if (voucherReqIdRef.current === reqId) {
+        setCheckingVoucher(false);
+      }
     }
   };
 
@@ -328,6 +376,21 @@ window.RentSlotModal = function RentSlotModal({
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="rent-form">
+        {loadingPlans && (
+          <div className="rent-plans-loading">
+            <CircularSpinner size="md" text="Đang tải bảng giá gói bot..." />
+          </div>
+        )}
+        {!loadingPlans && plansError && (
+          <div className="rent-plans-error">
+            <p className="rent-plans-error-msg">{plansError}</p>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={fetchPlans}>
+              Thử Lại
+            </button>
+          </div>
+        )}
+        {!loadingPlans && !plansError && Object.keys(plans).length > 0 && (
+          <>
         {/* 1. Account Info: Banner in Renewal mode, input fields in Rent mode */}
         {isRenewMode ? (
           <div className="rent-renew-banner">
@@ -596,13 +659,15 @@ window.RentSlotModal = function RentSlotModal({
             <button
               type="submit"
               className="btn btn-primary rent-submit-btn"
-              disabled={loading}
+              disabled={loading || loadingPlans || Boolean(plansError) || Object.keys(plans).length === 0}
             >
               {loading
                 ? (isRenewMode ? (isPlanChanged ? 'Đang Xử Lý Đổi Gói...' : 'Đang Xử Lý Gia Hạn...') : 'Đang Xử Lý...')
                 : (isRenewMode ? (isPlanChanged ? 'Xác Nhận Đổi Gói & Gia Hạn' : 'Xác Nhận Gia Hạn') : 'Xác Nhận Thuê Nick')}
             </button>
           </div>
+          </>
+        )}
         </form>
     </window.ModalBase>
   );

@@ -1161,13 +1161,20 @@ button .tx-spinner-circular {
 
 .tx-status-failed {
   color: var(--apple-red);
-  background: rgba(255, 69, 58, 0.15);
+  background: rgba(255, 69, 58, 0.14);
+  border: 1px solid rgba(255, 69, 58, 0.32);
 }
 
 .tx-status-cancelled {
+  color: var(--apple-red);
+  background: rgba(255, 69, 58, 0.14);
+  border: 1px solid rgba(255, 69, 58, 0.32);
+}
+
+.tx-amount-muted {
   color: var(--text-tertiary);
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border-subtle);
+  text-decoration: line-through;
+  opacity: 0.72;
 }
 
 .tx-type-topup {

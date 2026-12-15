@@ -73,6 +73,7 @@ class PayOsService {
 
     const requestBody = JSON.stringify({
       ...payloadToSign,
+      expiredAt: Math.floor(Date.now() / 1000) + 15 * 60,
       signature
     });
 

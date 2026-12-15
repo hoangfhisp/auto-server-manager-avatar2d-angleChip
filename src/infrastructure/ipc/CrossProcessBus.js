@@ -243,18 +243,13 @@ class CrossProcessBus extends EventEmitter {
    * @param {string} username
    * @returns {Array<Object>}
    */
-  getAccountLogs(accountId, username = null) {
-    if (accountId && this.accountLogsMap.has(String(accountId))) {
+  getAccountLogs(accountId, _username = null) {
+    if (!accountId) return [];
+    if (this.accountLogsMap.has(String(accountId))) {
       return [...this.accountLogsMap.get(String(accountId))];
     }
-    if (username && this.accountLogsMap.has(String(username))) {
-      return [...this.accountLogsMap.get(String(username))];
-    }
-    // Fallback: search in localLogCache
-    return this.localLogCache.filter(log =>
-      (accountId && String(log.accountId) === String(accountId)) ||
-      (username && (log.username === username || log.text?.includes(`[${username}]`)))
-    );
+    // Fallback: search in localLogCache strictly by accountId (never by username across tenants)
+    return this.localLogCache.filter(log => String(log.accountId) === String(accountId));
   }
 
   /**

@@ -74,6 +74,11 @@ class ProxyLifecycleCron {
     }, intervalMs);
     if (this.timer.unref) this.timer.unref();
 
+    // Event-driven one-shot timer: schedules sweep ONLY if PENDING PayOS orders exist
+    if (this.billingUseCase && typeof this.billingUseCase.scheduleNextPendingSweep === 'function') {
+      this.billingUseCase.scheduleNextPendingSweep({ maxAgeMinutes: 15 }).catch(() => {});
+    }
+
     logger.info(`Đã kích hoạt Cronjob kiểm soát vòng đời Proxy & Waterfall Migration (Chu kỳ: ${Math.round(intervalMs / 60000)} phút).`);
   }
 
@@ -86,6 +91,9 @@ class ProxyLifecycleCron {
       clearInterval(this.timer);
       this.timer = null;
     }
+    if (this.billingUseCase && typeof this.billingUseCase.stopPendingSweepTimer === 'function') {
+      this.billingUseCase.stopPendingSweepTimer();
+    }
   }
 
   async runCycle() {
@@ -97,7 +105,7 @@ class ProxyLifecycleCron {
         await this._phase3WaterfallMigrationAndRenewal();
         await this._phase4ReclaimDirectIpBots();
         if (this.billingUseCase && typeof this.billingUseCase.cleanupStalePendingPayOsOrders === 'function') {
-          await this.billingUseCase.cleanupStalePendingPayOsOrders({ maxAgeMinutes: 30 }).catch(() => {});
+          await this.billingUseCase.cleanupStalePendingPayOsOrders({ maxAgeMinutes: 15 }).catch(() => {});
         }
       } catch (err) {
         console.error('❌ [ProxyLifecycleCron] Ngoại lệ trong vòng quét:', err.message);

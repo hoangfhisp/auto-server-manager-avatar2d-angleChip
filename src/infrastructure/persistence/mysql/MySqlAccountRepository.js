@@ -218,6 +218,26 @@ class MySqlAccountRepository extends IAccountRepository {
     return this.delete(id, connection);
   }
 
+  /**
+   * Atomically soft-deletes an active account row only if deleted_at IS NULL.
+   * Returns true if this worker claimed the cancellation, false if already cancelled.
+   */
+  async softDeleteIfActive(id, { deletedAt = null, rentalExpiresAt = null } = {}, connection = null) {
+    const db = this._getDb(connection);
+    const now = deletedAt ? new Date(deletedAt) : new Date();
+    const exp = rentalExpiresAt ? new Date(rentalExpiresAt) : now;
+    const result = await db.update(accounts)
+      .set({
+        deletedAt: now,
+        rentalExpiresAt: exp,
+        proxyId: null,
+        updatedAt: now
+      })
+      .where(and(eq(accounts.id, id), isNull(accounts.deletedAt)));
+    const header = Array.isArray(result) ? result[0] : result;
+    return Number(header?.affectedRows || 0) > 0;
+  }
+
   async unlinkProxy(proxyId, connection = null) {
     const db = this._getDb(connection);
     await db.update(accounts).set({ proxyId: null }).where(eq(accounts.proxyId, proxyId));

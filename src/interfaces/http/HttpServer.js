@@ -532,8 +532,16 @@ class HttpServer {
         return;
       }
 
-      // 3. Public API check auth endpoint (fail-closed if password not set, timing-safe comparison)
+      // 3. Public API check auth endpoint (fail-closed if password not set, timing-safe comparison, rate-limited)
       if (pathname === '/api/auth/verify' && req.method === 'POST') {
+        const { defaultRateLimiter } = require('../../infrastructure/security/RateLimiter');
+        const clientIp = (this.authController && typeof this.authController._getClientIp === 'function')
+          ? this.authController._getClientIp(req)
+          : (req.socket?.remoteAddress || 'unknown');
+        const rateLimit = defaultRateLimiter.consume(`verify:${clientIp}`, 10, 15 * 60 * 1000);
+        if (!rateLimit.isAllowed) {
+          return this.sendJson(res, 429, { success: false, message: `Quá nhiều lần thử mật khẩu! Vui lòng thử lại sau ${rateLimit.retryAfterSeconds} giây.` });
+        }
         const password = (await this.settingRepo.get('password')) || '';
         if (!password) {
           return this.sendJson(res, 401, { success: false, message: 'Chưa cấu hình mật khẩu truy cập!' });

@@ -14,7 +14,7 @@
   const STATUS_MAP = {
     SUCCESS: { label: 'Thành công', badgeClass: 'is-active' },
     PENDING: { label: 'Chờ thanh toán', badgeClass: 'is-warning' },
-    CANCELLED: { label: 'Đã hủy', badgeClass: 'is-inactive' },
+    CANCELLED: { label: 'Đã hủy', badgeClass: 'is-banned' },
     FAILED: { label: 'Thất bại', badgeClass: 'is-banned' },
     ACTIVE: { label: 'Hoạt động', badgeClass: 'is-active' },
     INACTIVE: { label: 'Tạm ngưng', badgeClass: 'is-inactive' },

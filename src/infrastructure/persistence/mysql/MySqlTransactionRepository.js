@@ -1,6 +1,6 @@
 const Transaction = require('../../../domain/entities/Transaction');
 const { transactions } = require('../../database/drizzleSchema');
-const { eq, desc, and, sql, inArray, or, like, gte, lte } = require('drizzle-orm');
+const { eq, desc, asc, and, sql, inArray, or, like, gte, lte, isNotNull } = require('drizzle-orm');
 const { DateTimeUtil } = require('../../../shared/utils/dateTime');
 
 /**
@@ -155,6 +155,39 @@ class MySqlTransactionRepository {
       .where(and(eq(transactions.id, id), eq(transactions.status, 'PENDING')));
 
     return Boolean(result && result.affectedRows > 0);
+  }
+
+  async findOldestPendingPayOsOrder(connection = null) {
+    const db = this._getDb(connection);
+    const rows = await db
+      .select()
+      .from(transactions)
+      .where(and(
+        eq(transactions.type, 'TOPUP'),
+        eq(transactions.status, 'PENDING'),
+        isNotNull(transactions.orderCode)
+      ))
+      .orderBy(asc(transactions.createdAt))
+      .limit(1);
+    return rows.length > 0 ? this._mapRowToEntity(rows[0]) : null;
+  }
+
+  async findStalePendingPayOsOrders(cutoffDate, limit = 500, connection = null) {
+    const db = this._getDb(connection);
+    const safeLimit = Math.max(1, Math.min(1000, parseInt(limit, 10) || 500));
+    const cutoff = cutoffDate instanceof Date ? cutoffDate : new Date(cutoffDate);
+    const rows = await db
+      .select()
+      .from(transactions)
+      .where(and(
+        eq(transactions.type, 'TOPUP'),
+        eq(transactions.status, 'PENDING'),
+        isNotNull(transactions.orderCode),
+        lte(transactions.createdAt, cutoff)
+      ))
+      .orderBy(asc(transactions.createdAt))
+      .limit(safeLimit);
+    return rows.map((r) => this._mapRowToEntity(r));
   }
 
   async findByUserId(userId, optionsOrLimit = 15, offset = 0) {
