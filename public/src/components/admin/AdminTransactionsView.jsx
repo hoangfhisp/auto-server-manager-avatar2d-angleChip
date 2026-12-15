@@ -81,6 +81,24 @@
     const [newVoucherMaxDiscount, setNewVoucherMaxDiscount] = useState(0);
     const [newVoucherMaxUsesPerUser, setNewVoucherMaxUsesPerUser] = useState(1);
     const [newVoucherMaxUses, setNewVoucherMaxUses] = useState(100);
+    const [newVoucherDescription, setNewVoucherDescription] = useState('');
+    const [newVoucherMinOrder, setNewVoucherMinOrder] = useState(0);
+    const [newVoucherMinDurationMonths, setNewVoucherMinDurationMonths] = useState(1);
+    const [newVoucherApplicableActions, setNewVoucherApplicableActions] = useState('ALL');
+    const [newVoucherApplicablePlan, setNewVoucherApplicablePlan] = useState('');
+    const [newVoucherStartsAt, setNewVoucherStartsAt] = useState('');
+    const [newVoucherExpiresAt, setNewVoucherExpiresAt] = useState('');
+    const [voucherPlanOptions, setVoucherPlanOptions] = useState([]);
+    const [openVoucherMenu, setOpenVoucherMenu] = useState(null);
+    const voucherMenuRef = useRef(null);
+
+    const toDateTimeLocalInput = (isoOrDate) => {
+      if (!isoOrDate) return '';
+      const d = new Date(isoOrDate);
+      if (Number.isNaN(d.getTime())) return '';
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
     const [editingVoucherCode, setEditingVoucherCode] = useState(null);
     const [voucherModalOpen, setVoucherModalOpen] = useState(false);
     const [voucherFeedback, setVoucherFeedback] = useState(null);
@@ -229,6 +247,97 @@
     useEffect(() => {
       if (subTab === 'vouchers') loadVouchers();
     }, [subTab, loadVouchers]);
+
+    useEffect(() => {
+      if (subTab !== 'vouchers' && !voucherModalOpen) return;
+      if (voucherPlanOptions.length > 0) return;
+      const rulesPlans = allocationRules?.plans;
+      if (rulesPlans && Object.keys(rulesPlans).length > 0) {
+        setVoucherPlanOptions(
+          Object.entries(rulesPlans).map(([k, cfg]) => ({
+            value: k,
+            label: cfg?.name ? `${cfg.name} (${k})` : k
+          }))
+        );
+        return;
+      }
+      if (window.rentalService && typeof window.rentalService.getPlans === 'function') {
+        window.rentalService.getPlans().then((res) => {
+          const apiPlans = res?.data?.plans;
+          if (apiPlans && Object.keys(apiPlans).length > 0) {
+            setVoucherPlanOptions(
+              Object.entries(apiPlans).map(([k, cfg]) => ({
+                value: k,
+                label: cfg?.name ? `${cfg.name} (${k})` : k
+              }))
+            );
+          }
+        }).catch(() => {});
+      }
+    }, [subTab, voucherModalOpen, allocationRules, voucherPlanOptions.length]);
+
+    useEffect(() => {
+      if (!openVoucherMenu) return undefined;
+      if (voucherMenuRef.current) {
+        voucherMenuRef.current.style.top = `${openVoucherMenu.top}px`;
+        voucherMenuRef.current.style.left = `${openVoucherMenu.left}px`;
+      }
+      const close = () => setOpenVoucherMenu(null);
+      document.addEventListener('click', close);
+      window.addEventListener('scroll', close, true);
+      window.addEventListener('resize', close);
+      return () => {
+        document.removeEventListener('click', close);
+        window.removeEventListener('scroll', close, true);
+        window.removeEventListener('resize', close);
+      };
+    }, [openVoucherMenu]);
+
+    const toggleVoucherKebab = (e, v, key) => {
+      e.stopPropagation();
+      if (openVoucherMenu && openVoucherMenu.key === key) {
+        setOpenVoucherMenu(null);
+        return;
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      const menuWidth = 152;
+      const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth));
+      const openUp = rect.bottom + 100 > window.innerHeight && rect.top > 120;
+      const top = openUp ? rect.top - 84 : rect.bottom + 4;
+      setOpenVoucherMenu({ key, voucher: v, top, left });
+    };
+
+    const handleToggleVoucherActive = async (v) => {
+      if (!window.rentalService || !v?.code) return;
+      const prevActive = v.isActive !== false;
+      const nextActive = !prevActive;
+      setVouchers((prev) => {
+        const next = prev.map((item) => (item.code === v.code ? { ...item, isActive: nextActive } : item));
+        if (window.__adminTabCache) {
+          window.__adminTabCache.set('tx-vouchers', { items: next, loaded: true });
+        }
+        return next;
+      });
+      const res = await window.rentalService.updateVoucher(v.code, { isActive: nextActive });
+      if (res && res.success && res.data) {
+        setVouchers((prev) => {
+          const next = prev.map((item) => (item.code === v.code ? res.data : item));
+          if (window.__adminTabCache) {
+            window.__adminTabCache.set('tx-vouchers', { items: next, loaded: true });
+          }
+          return next;
+        });
+      } else {
+        setVouchers((prev) => {
+          const next = prev.map((item) => (item.code === v.code ? { ...item, isActive: prevActive } : item));
+          if (window.__adminTabCache) {
+            window.__adminTabCache.set('tx-vouchers', { items: next, loaded: true });
+          }
+          return next;
+        });
+        setVoucherFeedback({ type: 'error', text: res?.message || 'Không thể cập nhật trạng thái voucher.' });
+      }
+    };
 
     const handleReconcilePayos = (orderCode) => {
       if (!orderCode || !window.adminLedgerService) return;
@@ -392,6 +501,13 @@
       setNewVoucherMaxDiscount(v.maxDiscountAmount || 0);
       setNewVoucherMaxUsesPerUser(v.maxUsesPerUser || 1);
       setNewVoucherMaxUses(v.maxUses || 100);
+      setNewVoucherDescription(v.description || '');
+      setNewVoucherMinOrder(v.minOrder || 0);
+      setNewVoucherMinDurationMonths(v.minDurationMonths || 1);
+      setNewVoucherApplicableActions(v.applicableActions || 'ALL');
+      setNewVoucherApplicablePlan(v.applicablePlans ? String(v.applicablePlans).split(',')[0].trim() : '');
+      setNewVoucherStartsAt(toDateTimeLocalInput(v.startsAt));
+      setNewVoucherExpiresAt(toDateTimeLocalInput(v.expiresAt));
       setVoucherModalOpen(true);
     };
 
@@ -403,6 +519,13 @@
       setNewVoucherMaxDiscount(0);
       setNewVoucherMaxUsesPerUser(1);
       setNewVoucherMaxUses(100);
+      setNewVoucherDescription('');
+      setNewVoucherMinOrder(0);
+      setNewVoucherMinDurationMonths(1);
+      setNewVoucherApplicableActions('ALL');
+      setNewVoucherApplicablePlan('');
+      setNewVoucherStartsAt('');
+      setNewVoucherExpiresAt('');
     };
 
     const handleSaveVoucher = async () => {
@@ -411,11 +534,20 @@
       const isPercent = newVoucherDiscountType === 'PERCENT';
       const numVal = parseInt(newVoucherValue, 10) || 0;
       const maxDisc = isPercent ? (parseInt(newVoucherMaxDiscount, 10) || 0) : 0;
+      const editingItem = editingVoucherCode ? vouchers.find((v) => v.code === editingVoucherCode) : null;
       const payload = {
         code: newVoucherCode.trim().toUpperCase(),
+        description: newVoucherDescription.trim() || null,
         discountPercent: isPercent ? numVal : 0,
         discountAmount: !isPercent ? numVal : 0,
         maxDiscountAmount: maxDisc,
+        minOrder: parseInt(newVoucherMinOrder, 10) || 0,
+        minDurationMonths: Math.max(1, parseInt(newVoucherMinDurationMonths, 10) || 1),
+        applicableActions: newVoucherApplicableActions || 'ALL',
+        applicablePlans: newVoucherApplicablePlan ? String(newVoucherApplicablePlan).trim().toUpperCase() : null,
+        startsAt: newVoucherStartsAt ? new Date(newVoucherStartsAt).toISOString() : null,
+        expiresAt: newVoucherExpiresAt ? new Date(newVoucherExpiresAt).toISOString() : null,
+        isActive: editingItem ? editingItem.isActive !== false : true,
         maxUses: parseInt(newVoucherMaxUses, 10) || 100,
         maxUsesPerUser: parseInt(newVoucherMaxUsesPerUser, 10) || 1
       };
@@ -1376,22 +1508,31 @@
                   <thead>
                     <tr className="voucher-table-head-row">
                       <th className="voucher-th">Mã Code</th>
-                      <th className="voucher-th">Mức Giảm</th>
-                      <th className="voucher-th">Mỗi Tài Khoản</th>
-                      <th className="voucher-th">Đã Dùng / Tối Đa</th>
-                      <th className="voucher-th">Hành Động</th>
+                      <th className="voucher-th">Mức Giảm &amp; ĐK</th>
+                      <th className="voucher-th">Phạm Vi</th>
+                      <th className="voucher-th">Thời Hạn</th>
+                      <th className="voucher-th">Lượt Dùng</th>
+                      <th className="voucher-th">Kích Hoạt</th>
+                      <th className="voucher-th">Thao Tác</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {vouchers.map((v) => (
+                    {vouchers.map((v) => {
+                      const actionLabel = v.applicableActions === 'RENTAL' ? 'Thuê mới' : (v.applicableActions === 'RENEWAL' ? 'Gia hạn' : 'Tất cả');
+                      const planText = v.applicablePlans || 'Tất cả gói';
+                      const timeText = v.expiresAt ? formatDateTime(v.expiresAt) : 'Vĩnh viễn';
+                      return (
                       <tr
                         key={v.id || v.code}
                         className={`voucher-table-row ${editingVoucherCode === v.code ? 'is-editing' : ''}`}
                       >
                         <td className="voucher-td" data-label="Mã Code">
                           <span className="voucher-code-badge">{v.code}</span>
+                          {v.description && (
+                            <div className="voucher-desc-sub">{v.description}</div>
+                          )}
                         </td>
-                        <td className="voucher-td" data-label="Mức Giảm">
+                        <td className="voucher-td" data-label="Mức Giảm & ĐK">
                           <span className="voucher-discount-tag">
                             {v.discountPercent > 0 ? `${v.discountPercent}%` : `${formatMoney(v.discountAmount)} đ`}
                           </span>
@@ -1400,76 +1541,152 @@
                               (Tối đa {formatMoney(v.maxDiscountAmount)} đ)
                             </span>
                           )}
+                          {(v.minOrder > 0 || (v.minDurationMonths || 1) > 1) && (
+                            <div className="voucher-meta-sub">
+                              {v.minOrder > 0 ? `Đơn ≥ ${formatMoney(v.minOrder)} đ` : ''}
+                              {v.minOrder > 0 && (v.minDurationMonths || 1) > 1 ? ' • ' : ''}
+                              {(v.minDurationMonths || 1) > 1 ? `≥ ${v.minDurationMonths} tháng` : ''}
+                            </div>
+                          )}
                         </td>
-                        <td className="voucher-td voucher-per-user-tag" data-label="Mỗi Tài Khoản">
-                          {v.maxUsesPerUser || 1} lần / acc
+                        <td className="voucher-td" data-label="Phạm Vi">
+                          <div className="voucher-scope-badges">
+                            <span className="voucher-scope-pill">{planText}</span>
+                            <span className="voucher-scope-pill is-action">{actionLabel}</span>
+                          </div>
                         </td>
-                        <td className="voucher-td voucher-usage-tag" data-label="Đã Dùng / Tối Đa">
-                          {v.usedCount || 0} / {v.maxUses || 100}
+                        <td className="voucher-td" data-label="Thời Hạn">
+                          <div className="voucher-meta-sub">{timeText}</div>
+                          {v.startsAt && (
+                            <div className="voucher-meta-sub">Từ: {formatDateTime(v.startsAt)}</div>
+                          )}
                         </td>
-                        <td className="voucher-td" data-label="Hành Động">
-                          <div className="voucher-actions-cell">
+                        <td className="voucher-td voucher-usage-tag" data-label="Lượt Dùng">
+                          <div>{v.usedCount || 0} / {v.maxUses || 100}</div>
+                          <div className="voucher-meta-sub">{v.maxUsesPerUser || 1} lần / acc</div>
+                        </td>
+                        <td className="voucher-td" data-label="Kích Hoạt">
+                          <label className="voucher-switch" title={v.isActive === false ? 'Bật voucher' : 'Tắt voucher'}>
+                            <input
+                              type="checkbox"
+                              checked={v.isActive !== false}
+                              onChange={() => handleToggleVoucherActive(v)}
+                            />
+                            <span className="voucher-switch-slider" />
+                          </label>
+                        </td>
+                        <td className="voucher-td" data-label="Thao Tác">
+                          <div className="admin-kebab-wrap" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
-                              className="btn btn-xs voucher-edit-btn"
-                              onClick={() => handleStartEditVoucher(v)}
-                              title="Chỉnh sửa mã voucher này"
+                              className="btn btn-secondary btn-xs admin-kebab-btn"
+                              onClick={(e) => toggleVoucherKebab(e, v, v.code)}
+                              aria-label="Thao tác voucher"
+                              title="Thao tác"
                             >
-                              <window.Icon name="edit" size={12} /> Sửa
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-xs btn-danger"
-                              onClick={() => handleDeleteVoucher(v.code)}
-                              title="Xóa mã voucher này"
-                            >
-                              <window.Icon name="trash" size={12} /> Xóa
+                              <window.Icon name="more-vertical" size={13} />
                             </button>
                           </div>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
 
               {/* Mobile Voucher Cards (< 768px) */}
               <div className="voucher-mobile-list">
-                {vouchers.map((v) => (
+                {vouchers.map((v) => {
+                  const actionLabel = v.applicableActions === 'RENTAL' ? 'Thuê mới' : (v.applicableActions === 'RENEWAL' ? 'Gia hạn' : 'Tất cả');
+                  const planText = v.applicablePlans || 'Tất cả gói';
+                  return (
                   <div key={`m-${v.id || v.code}`} className="voucher-mobile-card">
                     <div className="voucher-mobile-card-header">
-                      <span className="voucher-code-badge">{v.code}</span>
-                      <span className="voucher-discount-tag">
-                        {v.discountPercent > 0 ? `${v.discountPercent}%` : `${formatMoney(v.discountAmount)} đ`}
-                      </span>
+                      <div className="voucher-mobile-title-wrap">
+                        <span className="voucher-code-badge">{v.code}</span>
+                        <span className="voucher-discount-tag">
+                          {v.discountPercent > 0 ? `${v.discountPercent}%` : `${formatMoney(v.discountAmount)} đ`}
+                        </span>
+                      </div>
+                      <div className="voucher-mobile-head-actions">
+                        <label className="voucher-switch" title={v.isActive === false ? 'Bật voucher' : 'Tắt voucher'}>
+                          <input
+                            type="checkbox"
+                            checked={v.isActive !== false}
+                            onChange={() => handleToggleVoucherActive(v)}
+                          />
+                          <span className="voucher-switch-slider" />
+                        </label>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-xs admin-kebab-btn"
+                          onClick={(e) => toggleVoucherKebab(e, v, `m-${v.code}`)}
+                          aria-label="Thao tác voucher"
+                        >
+                          <window.Icon name="more-vertical" size={13} />
+                        </button>
+                      </div>
+                    </div>
+                    {v.description && (
+                      <div className="voucher-desc-sub">{v.description}</div>
+                    )}
+                    <div className="voucher-mobile-card-row">
+                      <span>Phạm vi:</span>
+                      <strong>{planText} • {actionLabel}</strong>
                     </div>
                     <div className="voucher-mobile-card-row">
-                      <span>Mỗi tài khoản:</span>
-                      <strong>{v.maxUsesPerUser || 1} lần / acc</strong>
+                      <span>Điều kiện:</span>
+                      <strong>
+                        {v.minOrder > 0 ? `Đơn ≥ ${formatMoney(v.minOrder)}đ` : 'Mọi đơn'} • ≥ {v.minDurationMonths || 1} tháng
+                      </strong>
                     </div>
                     <div className="voucher-mobile-card-row">
-                      <span>Đã dùng / Tối đa:</span>
-                      <strong>{v.usedCount || 0} / {v.maxUses || 100}</strong>
+                      <span>Thời hạn:</span>
+                      <strong>{v.expiresAt ? formatDateTime(v.expiresAt) : 'Vĩnh viễn'}</strong>
                     </div>
-                    <div className="voucher-mobile-card-actions">
-                      <button
-                        type="button"
-                        className="btn btn-xs voucher-edit-btn"
-                        onClick={() => handleStartEditVoucher(v)}
-                      >
-                        <window.Icon name="edit" size={12} /> Sửa
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-danger"
-                        onClick={() => handleDeleteVoucher(v.code)}
-                      >
-                        <window.Icon name="trash" size={12} /> Xóa
-                      </button>
+                    <div className="voucher-mobile-card-row">
+                      <span>Lượt dùng:</span>
+                      <strong>{v.usedCount || 0} / {v.maxUses || 100} ({v.maxUsesPerUser || 1} lần/acc)</strong>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
+
+              {openVoucherMenu && typeof document !== 'undefined' && window.ReactDOM?.createPortal && window.ReactDOM.createPortal(
+                <div
+                  ref={voucherMenuRef}
+                  className="admin-kebab-menu is-portal is-compact"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    className="admin-kebab-item"
+                    onClick={() => {
+                      const target = openVoucherMenu.voucher;
+                      setOpenVoucherMenu(null);
+                      handleStartEditVoucher(target);
+                    }}
+                  >
+                    <window.Icon name="edit" size={13} />
+                    <span>Chỉnh sửa</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="admin-kebab-item is-danger"
+                    onClick={() => {
+                      const targetCode = openVoucherMenu.voucher.code;
+                      setOpenVoucherMenu(null);
+                      handleDeleteVoucher(targetCode);
+                    }}
+                  >
+                    <window.Icon name="trash" size={13} />
+                    <span>Xóa voucher</span>
+                  </button>
+                </div>,
+                document.body
+              )}
             </div>
           )}
             </div>
@@ -1532,7 +1749,7 @@
             <div className="admin-modal-stack">
               <div className="form-row">
                 <div className="form-group">
-                  <label>Mã Code:</label>
+                  <label>Mã Code:<span className="voucher-required-star">*</span></label>
                   <input
                     type="text"
                     className="form-control"
@@ -1544,7 +1761,7 @@
                   />
                 </div>
                 <div className="form-group">
-                  <label>Hình Thức Giảm:</label>
+                  <label>Hình Thức Giảm:<span className="voucher-required-star">*</span></label>
                   <window.CustomSelect
                     value={newVoucherDiscountType}
                     onChange={(nextType) => {
@@ -1564,7 +1781,7 @@
               </div>
               <div className="form-row">
                 <div className="form-group">
-                  <label>{newVoucherDiscountType === 'PERCENT' ? 'Mức Giảm (%):' : 'Số Tiền Giảm (đ):'}</label>
+                  <label>{newVoucherDiscountType === 'PERCENT' ? 'Mức Giảm (%):' : 'Số Tiền Giảm (đ):'}<span className="voucher-required-star">*</span></label>
                   <input
                     type="number"
                     className="form-control"
@@ -1576,7 +1793,10 @@
                   />
                 </div>
                 <div className="form-group">
-                  <label>{newVoucherDiscountType === 'PERCENT' ? 'Giảm Tối Đa (VNĐ):' : 'Giảm Tối Đa:'}</label>
+                  <label className="voucher-label-row">
+                    <span>{newVoucherDiscountType === 'PERCENT' ? 'Giảm Tối Đa (VNĐ):' : 'Giảm Tối Đa:'}</span>
+                    {window.InfoTooltip && <window.InfoTooltip title="Giảm Tối Đa" text="Chỉ áp dụng cho giảm theo %. Nhập 0 = không giới hạn số tiền giảm tối đa." />}
+                  </label>
                   <input
                     type="number"
                     className="form-control"
@@ -1591,7 +1811,7 @@
               </div>
               <div className="form-row">
                 <div className="form-group">
-                  <label>Lượt / Mỗi Tài Khoản:</label>
+                  <label>Lượt / Mỗi Tài Khoản:<span className="voucher-required-star">*</span></label>
                   <input
                     type="number"
                     className="form-control"
@@ -1602,7 +1822,7 @@
                   />
                 </div>
                 <div className="form-group">
-                  <label>Tổng Lượt Toàn Hệ Thống:</label>
+                  <label>Tổng Lượt Toàn Hệ Thống:<span className="voucher-required-star">*</span></label>
                   <input
                     type="number"
                     className="form-control"
@@ -1610,6 +1830,105 @@
                     onChange={(e) => setNewVoucherMaxUses(e.target.value)}
                     min="1"
                     placeholder="100"
+                  />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="voucher-label-row">
+                    <span>Đơn Tối Thiểu (VNĐ):</span>
+                    {window.InfoTooltip && <window.InfoTooltip title="Đơn Tối Thiểu" text="Giá trị đơn hàng sau khuyến mãi thời hạn phải lớn hơn hoặc bằng (≥) số tiền này mới áp dụng được mã. Nhập 0 = không yêu cầu." />}
+                  </label>
+                  <input
+                    type="number"
+                    className="form-control"
+                    value={newVoucherMinOrder}
+                    onChange={(e) => setNewVoucherMinOrder(e.target.value)}
+                    min="0"
+                    step="5000"
+                    placeholder="0 = Không yêu cầu"
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="voucher-label-row">
+                    <span>Thuê Tối Thiểu (Tháng):</span>
+                    {window.InfoTooltip && <window.InfoTooltip title="Thuê Tối Thiểu (Tháng)" text="Số tháng khách thuê/gia hạn phải lớn hơn hoặc bằng (≥) số tháng nhập ở đây. Nhập 1 = áp dụng cho mọi thời hạn." />}
+                  </label>
+                  <input
+                    type="number"
+                    className="form-control"
+                    value={newVoucherMinDurationMonths}
+                    onChange={(e) => setNewVoucherMinDurationMonths(e.target.value)}
+                    min="1"
+                    step="1"
+                    placeholder="1"
+                  />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Loại Áp Dụng:</label>
+                  <window.CustomSelect
+                    value={newVoucherApplicableActions}
+                    onChange={(val) => setNewVoucherApplicableActions(val)}
+                    options={[
+                      { value: 'ALL', label: 'Tất cả (Thuê mới & Gia hạn)' },
+                      { value: 'RENTAL', label: 'Chỉ Thuê Mới' },
+                      { value: 'RENEWAL', label: 'Chỉ Gia Hạn / Đổi Gói' }
+                    ]}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="voucher-label-row">
+                    <span>Gói Bot Áp Dụng:</span>
+                    {window.InfoTooltip && <window.InfoTooltip title="Gói Bot Áp Dụng" text="Chọn gói bot được phép áp mã. Chọn 'Tất cả các gói' để áp dụng cho mọi gói hiện có và gói mới sau này." />}
+                  </label>
+                  <window.CustomSelect
+                    value={newVoucherApplicablePlan}
+                    onChange={(val) => setNewVoucherApplicablePlan(val)}
+                    options={[
+                      { value: '', label: 'Tất cả các gói' },
+                      ...voucherPlanOptions
+                    ]}
+                  />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="voucher-label-row">
+                    <span>Ngày Bắt Đầu (Tùy chọn):</span>
+                    {window.InfoTooltip && <window.InfoTooltip title="Ngày Bắt Đầu" text="Thời điểm mã bắt đầu có hiệu lực. Để trống = có hiệu lực ngay lập tức." />}
+                  </label>
+                  <input
+                    type="datetime-local"
+                    className="form-control"
+                    value={newVoucherStartsAt}
+                    onChange={(e) => setNewVoucherStartsAt(e.target.value)}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="voucher-label-row">
+                    <span>Ngày Hết Hạn (Tùy chọn):</span>
+                    {window.InfoTooltip && <window.InfoTooltip title="Ngày Hết Hạn" text="Thời điểm mã tự động hết hạn. Để trống = áp dụng vĩnh viễn." />}
+                  </label>
+                  <input
+                    type="datetime-local"
+                    className="form-control"
+                    value={newVoucherExpiresAt}
+                    onChange={(e) => setNewVoucherExpiresAt(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group voucher-desc-group">
+                  <label>Mô Tả Ngắn (Tùy chọn):</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    maxLength={255}
+                    placeholder="VD: Giảm 20% gói Full từ 3 tháng"
+                    value={newVoucherDescription}
+                    onChange={(e) => setNewVoucherDescription(e.target.value)}
                   />
                 </div>
               </div>

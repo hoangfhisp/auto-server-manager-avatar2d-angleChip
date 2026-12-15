@@ -39,8 +39,12 @@
       return http().post(`/api/billing/payos-order/${encodeURIComponent(orderCode)}/cancel`);
     },
 
-    checkVoucher(code, orderAmount = 0) {
-      return http().post('/api/billing/check-voucher', { code, orderAmount });
+    checkVoucher(code, orderAmount = 0, options = {}) {
+      const payload = { code, orderAmount };
+      if (options && options.plan) payload.plan = options.plan;
+      if (options && options.action) payload.action = options.action;
+      if (options && options.durationMonths !== undefined) payload.durationMonths = options.durationMonths;
+      return http().post('/api/billing/check-voucher', payload);
     }
   };
 

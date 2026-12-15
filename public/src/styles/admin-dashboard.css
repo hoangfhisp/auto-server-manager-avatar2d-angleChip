@@ -1711,6 +1711,21 @@
   color: var(--text-secondary);
 }
 
+.info-tooltip-popover.info-tooltip-portal {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  position: fixed;
+  z-index: 99999;
+  bottom: auto;
+  right: auto;
+  transform: none;
+  max-width: min(300px, calc(100vw - 16px));
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
 /* Health Trigger Dot */
 .admin-health-trigger {
   display: inline-flex;
@@ -1821,6 +1836,11 @@
   top: auto;
   right: auto;
   z-index: 10050;
+}
+
+.admin-kebab-menu.is-compact {
+  min-width: 148px;
+  width: max-content;
 }
 
 [data-theme="light"] .admin-kebab-menu {

@@ -8,6 +8,16 @@
  * - Auto-allocation confirmation
  * - Zero inline styles, strictly CSS classes.
  */
+let _cachedRentalPlans = null;
+let _cachedDurationDiscounts = null;
+
+const FALLBACK_RENTAL_PLANS = {
+  FISH: { name: 'Auto Câu Cá', priceMonth: 60000, desc: 'Gói chuyên biệt cho cần thủ, tối ưu hoá thời gian và lợi nhuận câu cá' },
+  UPXU: { name: 'Auto Up Kim Cương', priceMonth: 50000, desc: 'Gói tự động cày cuốc, đào khoáng sản và bán kim cương' },
+  FULL: { name: 'Full Auto', priceMonth: 90000, desc: 'Gói toàn năng hỗ trợ đầy đủ mọi hoạt động Auto Câu Cá, Đào KC & Farm' }
+};
+const FALLBACK_DURATION_DISCOUNTS = { 1: 0, 3: 10, 6: 20, 12: 30 };
+
 window.RentSlotModal = function RentSlotModal({
   onClose,
   onRented,
@@ -17,12 +27,9 @@ window.RentSlotModal = function RentSlotModal({
 }) {
   const isRenewMode = Boolean(accountToRenew);
 
-  const [plans, setPlans] = React.useState({
-    FISH: { name: 'Auto Câu Cá', priceMonth: 60000, desc: 'Gói chuyên biệt cho cần thủ, tối ưu hoá thời gian và lợi nhuận câu cá' },
-    UPXU: { name: 'Auto Up Kim Cương', priceMonth: 50000, desc: 'Gói tự động cày cuốc, đào khoáng sản và bán kim cương' },
-    FULL: { name: 'Full Auto', priceMonth: 90000, desc: 'Gói toàn năng hỗ trợ đầy đủ mọi hoạt động Auto Câu Cá, Đào KC & Farm' }
-  });
-  const [durationDiscounts, setDurationDiscounts] = React.useState({ 1: 0, 3: 10, 6: 20, 12: 30 });
+  const [plans, setPlans] = React.useState(() => _cachedRentalPlans || {});
+  const [durationDiscounts, setDurationDiscounts] = React.useState(() => _cachedDurationDiscounts || { 1: 0, 3: 0, 6: 0, 12: 0 });
+  const [loadingPlans, setLoadingPlans] = React.useState(() => !_cachedRentalPlans);
 
   const [username, setUsername] = React.useState(accountToRenew?.username || '');
   const [password, setPassword] = React.useState('');
@@ -48,20 +55,39 @@ window.RentSlotModal = function RentSlotModal({
 
   const { formatMoney } = window.formatters;
 
-  // Load plans & discounts from API
+  // Load plans & discounts from API (SWR: cached immediately on reopen, spinner on first load)
   React.useEffect(() => {
+    let cancelled = false;
     async function fetchPlans() {
       try {
         if (window.rentalService) {
           const res = await window.rentalService.getPlans();
-          if (res && res.data) {
-            if (res.data.plans) setPlans(res.data.plans);
-            if (res.data.durationDiscounts) setDurationDiscounts(res.data.durationDiscounts);
+          if (!cancelled && res && res.data) {
+            if (res.data.plans) {
+              _cachedRentalPlans = res.data.plans;
+              setPlans(res.data.plans);
+              const keys = Object.keys(res.data.plans);
+              if (keys.length > 0 && !res.data.plans[selectedPlan]) {
+                setSelectedPlan(keys[0]);
+              }
+            }
+            if (res.data.durationDiscounts) {
+              _cachedDurationDiscounts = res.data.durationDiscounts;
+              setDurationDiscounts(res.data.durationDiscounts);
+            }
           }
         }
-      } catch (e) {}
+      } catch (e) {
+        if (!cancelled && !_cachedRentalPlans) {
+          setPlans(FALLBACK_RENTAL_PLANS);
+          setDurationDiscounts(FALLBACK_DURATION_DISCOUNTS);
+        }
+      } finally {
+        if (!cancelled) setLoadingPlans(false);
+      }
     }
     fetchPlans();
+    return () => { cancelled = true; };
   }, []);
 
   // Compute pricing & plan comparison
@@ -114,6 +140,12 @@ window.RentSlotModal = function RentSlotModal({
   const isBalanceSufficient = currentBalance >= finalPrice;
   const remainingBalanceAfter = currentBalance - finalPrice;
 
+  // Clear applied voucher if user switches plan or duration so stale discounts never persist
+  React.useEffect(() => {
+    setAppliedVoucher(null);
+    setVoucherError('');
+  }, [selectedPlan, selectedMonths]);
+
   // Handle Apply Voucher
   const handleApplyVoucher = async () => {
     if (!voucherCode.trim()) return;
@@ -121,7 +153,11 @@ window.RentSlotModal = function RentSlotModal({
     setVoucherError('');
     try {
       if (window.billingService) {
-        const res = await window.billingService.checkVoucher(voucherCode.trim(), amountAfterDuration);
+        const res = await window.billingService.checkVoucher(voucherCode.trim(), amountAfterDuration, {
+          plan: selectedPlan,
+          action: isRenewMode ? 'RENEWAL' : 'RENTAL',
+          durationMonths: selectedMonths
+        });
         if (res && res.success && res.data && res.data.isValid) {
           setAppliedVoucher(res.data);
           setVoucherError('');
@@ -328,6 +364,13 @@ window.RentSlotModal = function RentSlotModal({
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="rent-form">
+        {loadingPlans && (
+          <div style={{ padding: '24px 0', textAlign: 'center' }}>
+            <CircularSpinner size="md" text="Đang tải bảng giá gói bot..." />
+          </div>
+        )}
+        {!loadingPlans && (
+          <>
         {/* 1. Account Info: Banner in Renewal mode, input fields in Rent mode */}
         {isRenewMode ? (
           <div className="rent-renew-banner">
@@ -603,6 +646,8 @@ window.RentSlotModal = function RentSlotModal({
                 : (isRenewMode ? (isPlanChanged ? 'Xác Nhận Đổi Gói & Gia Hạn' : 'Xác Nhận Gia Hạn') : 'Xác Nhận Thuê Nick')}
             </button>
           </div>
+          </>
+        )}
         </form>
     </window.ModalBase>
   );

@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] - fix/security-hardening-xu-up-billing-and-telemetry
+
+### Fixed
+- **Negative `Xu Up` on Reconnect (`AvatarModAdapter.java`)**: Added `pauseTaskControllerCoinTracker()` to pause ChipMix's `bX` coin-delta thread (`bX.do = false`) and reset its previous-coin sentinel (`bX.this.do = -1`) before login/reconnect, preventing transient 0-coin login frames from subtracting `-xuBanDau` into `earnedCoins`.
+- **Last Login Tracking (`AuthService.js`)**: Updated `AuthService.refresh()` to persist `updateLastLogin(user.id)` and `lastLoginAt` during refresh token rotation.
+- **Rent Modal Plan Flicker (`RentSlotModal.jsx`)**: Added module-level SWR caching (`_cachedRentalPlans`, `_cachedDurationDiscounts`) and first-load spinner so opening/reopening "Thuê Slot Bot Tự Động" no longer flashes hardcoded `50k/60k/90k` defaults.
+- **Android / Termux CPU Telemetry (`systemTelemetry.js`)**: Added `/proc/cpuinfo` core-count fallback (`resolveCpuCores()`) and `os.loadavg()` CPU usage estimation when Android SELinux blocks `/proc/stat` (`os.cpus() === []`).
+- **Billing & Transaction History UI (`PayOsService.js`, `BillingUseCase.js`, `ProxyLifecycleCron.js`, `TransactionHistoryModal.jsx`, `user-dashboard.css`, `adminBadges.js`)**: Added 15-minute `expiredAt` on PayOS payment links, event-driven one-shot `PENDING` sweep timer (`scheduleNextPendingSweep()` — zero idle DB queries when no `PENDING` orders exist), on-demand reconciliation in `getCombinedHistory()`, red `CANCELLED`/`FAILED` status badges, and muted strikethrough amounts for inactive transactions.
+- **Voucher System Upgrade (`vouchers` schema, `Voucher.js`, `MySqlVoucherRepository.js`, `AdminTransactionsView.jsx`, `RentSlotModal.jsx`)**: Added 5 columns (`description`, `starts_at`, `applicable_plans`, `applicable_actions`, `min_duration_months`), enforced all scoping rules in `Voucher.assertApplicable()`, `checkVoucher()`, and `RentSlotUseCase`, and exposed all fields (including `minOrder`, `expiresAt`, `isActive`) in the Admin UI.
+
+### Security
+- **Stdin Command Injection & Plan/Expiry Bypass (`BotController.js`, `SingleBotProcess.js`)**: Enforced strict `autoType` allowlist, `'start'|'stop'` action validation, `\r`/`\n` rejection, and fail-closed feature checks.
+- **Path Traversal (`RmsWriter.js`, `SaveAccountRequestDto.js`, `RentSlotUseCase.js`)**: Sanitized `cleanUser` and added `_assertInsideDir()` containment checks in `writeUpThueRms`/`resetUpThueRms`; rejected `/`, `\`, `..`, and control characters in `username`.
+- **Tenant Isolation (`BotController.js`, `CrossProcessBus.js`, `AccountController.js`)**: Scoped `GET /api/status` instances/telemetry and `GET /api/accounts/:id/logs` strictly by `accountId` and `userId` for non-`ADMIN` users.
+- **Anti-Double-Refund Race Condition (`MySqlAccountRepository.js`, `CancelSlotUseCase.js`)**: Added atomic `softDeleteIfActive()` (`WHERE id = ? AND deleted_at IS NULL`) inside the cancellation DB transaction.
+- **Auth & Transport Hardening (`config/index.js`, `corsMiddleware.js`, `AuthController.js`, `HttpServer.js`, `OtpCache.js`)**: Fail-closed `JWT_SECRET`/`APP_SECRET` in production, gated `localhost` CORS auto-allow behind `!isProd`, added IP rate limiting on `/api/auth/login` and `/api/auth/verify`, omitted `refreshToken` from `/api/auth/refresh` JSON body, and switched OTP generation to `crypto.randomInt()`.
+
 ## [Unreleased] - fix/android-termux-socket-stability
 
 ### Added

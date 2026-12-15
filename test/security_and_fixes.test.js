@@ -1,0 +1,231 @@
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('path');
+
+const AuthService = require('../src/application/services/AuthService');
+const BotController = require('../src/interfaces/http/controllers/BotController');
+const AccountController = require('../src/interfaces/http/controllers/AccountController');
+const SingleBotProcess = require('../src/infrastructure/process/SingleBotProcess');
+const RmsWriter = require('../src/infrastructure/storage/RmsWriter');
+const SaveAccountRequestDto = require('../src/application/dtos/account/SaveAccountRequestDto');
+const CancelSlotUseCase = require('../src/application/use-cases/rental/CancelSlotUseCase');
+const os = require('os');
+const { defaultOtpCache } = require('../src/infrastructure/cache/OtpCache');
+const CrossProcessBus = require('../src/infrastructure/ipc/CrossProcessBus');
+const { collectSystemTelemetry } = require('../src/shared/utils/systemTelemetry');
+const BillingUseCase = require('../src/application/use-cases/billing/BillingUseCase');
+const Voucher = require('../src/domain/entities/Voucher');
+
+describe('Security Hardening & Bug Fixes', () => {
+  it('AuthService.refresh() updates lastLoginAt on token rotation', async () => {
+    let lastLoginUpdatedFor = null;
+    const fakeUser = {
+      id: 'user-1',
+      email: 'u@example.com',
+      role: 'USER',
+      status: 'ACTIVE',
+      tokenVersion: 1,
+      isActive: () => true
+    };
+    const authService = new AuthService(
+      {
+        findById: async () => fakeUser,
+        updateLastLogin: async (id) => { lastLoginUpdatedFor = id; }
+      },
+      {
+        verifyRefreshToken: () => ({ sub: 'user-1' }),
+        generateAccessToken: () => 'access-new',
+        generateRefreshToken: () => 'refresh-new'
+      },
+      { sendActivationOtp: async () => {} },
+      null
+    );
+
+    const res = await authService.refresh('old-refresh');
+    assert.equal(lastLoginUpdatedFor, 'user-1');
+    assert.ok(res.user.lastLoginAt);
+  });
+
+  it('BotController.triggerAuto & SingleBotProcess.triggerAuto block newline injection and unknown autoType', async () => {
+    let sentStatus = 0;
+    let sentBody = null;
+    const sendJson = (_res, code, body) => { sentStatus = code; sentBody = body; };
+    const controller = new BotController(
+      { triggerAuto: () => { throw new Error('Should not reach manager'); } },
+      { findById: async () => ({ id: 'acc-1', userId: 'u1', rentalPlan: 'UPXU', isRentalExpired: () => false }) },
+      {},
+      {}
+    );
+
+    await controller.triggerAuto(
+      { url: '/api/accounts/acc-1/auto', user: { sub: 'u1', role: 'USER' } },
+      {},
+      sendJson,
+      async () => ({ autoType: 'farm\nSTART_AUTO diamond', action: 'start' })
+    );
+    assert.equal(sentStatus, 400);
+    assert.equal(sentBody.success, false);
+
+    // SingleBotProcess defense-in-depth
+    const writes = [];
+    const fakeProc = Object.create(SingleBotProcess.prototype);
+    fakeProc.account = { username: 'tester', rentalPlan: 'UPXU', allowedFeatures: ['farm', 'upThue'] };
+    fakeProc.child = { stdin: { destroyed: false, write: (d) => writes.push(d) } };
+    fakeProc.emitLog = () => {};
+    assert.equal(fakeProc.triggerAuto('farm\nSTART_AUTO diamond', 'start'), false);
+    assert.equal(fakeProc.triggerAuto('diamond', 'start'), false);
+    assert.equal(writes.length, 0);
+  });
+
+  it('BotController.getStatus isolates instances for non-ADMIN users', async () => {
+    let payload = null;
+    const controller = new BotController(
+      {
+        getAllStatuses: () => ({
+          runningCount: 2,
+          runningAccountIds: ['a1', 'a2'],
+          instances: {
+            a1: { accountId: 'a1', userId: 'u1', running: true },
+            a2: { accountId: 'a2', userId: 'u2', running: true }
+          }
+        })
+      },
+      {},
+      {},
+      {}
+    );
+
+    await controller.getStatus(
+      { user: { sub: 'u1', role: 'USER' } },
+      {},
+      (_res, _code, body) => { payload = body; }
+    );
+    assert.deepEqual(payload.bot.runningAccountIds, ['a1']);
+    assert.equal(Object.keys(payload.bot.instances).length, 1);
+    assert.equal(payload.system, undefined);
+  });
+
+  it('CrossProcessBus.getAccountLogs & AccountController.getAccountLogs do not leak cross-tenant logs by username', async () => {
+    const bus = new CrossProcessBus(os.tmpdir(), true);
+    bus.publishLog({ accountId: 'acc-victim', userId: 'victim', username: 'sharedname', text: 'secret log' });
+
+    assert.deepEqual(bus.getAccountLogs('acc-attacker', 'sharedname'), []);
+
+    let body = null;
+    const ctrl = new AccountController(
+      { getAccountById: async () => ({ id: 'acc-attacker', userId: 'attacker', username: 'sharedname' }) },
+      bus,
+      {}
+    );
+    await ctrl.getAccountLogs(
+      { url: '/api/accounts/acc-attacker/logs', user: { sub: 'attacker', role: 'USER' } },
+      {},
+      (_res, _code, b) => { body = b; },
+      'acc-attacker'
+    );
+    assert.equal((body.logs || body.data || []).length, 0);
+  });
+
+  it('RmsWriter & SaveAccountRequestDto block path traversal in username', () => {
+    const dto = new SaveAccountRequestDto({ username: '../victim', password: '123', serverId: 0, fileId: 'file_1' });
+    assert.throws(() => dto.validate());
+
+    assert.equal(RmsWriter._sanitizeName('../victim/a'), '___victim_a');
+    assert.throws(() => RmsWriter._assertInsideDir('/tmp/suite-1', '/tmp/suite-1/../suite-2/chip_Data.rs'));
+  });
+
+  it('CancelSlotUseCase prevents concurrent double-refund via softDeleteIfActive', async () => {
+    let deleted = false;
+    let balanceCredited = 0;
+    const future = new Date(Date.now() + 15 * 86400000);
+    const useCase = new CancelSlotUseCase({
+      userRepo: {
+        findByIdForUpdate: async () => ({ id: 'u1', balance: 0 }),
+        updateBalance: async (_id, amt) => { balanceCredited += amt; }
+      },
+      accountRepo: {
+        findById: async () => ({
+          id: 'acc-1',
+          userId: 'u1',
+          username: 'bot1',
+          rentalPlan: 'UPXU',
+          rentalExpiresAt: future,
+          effectivePriceMonth: 30000,
+          isDeleted: () => false
+        }),
+        softDeleteIfActive: async () => {
+          if (deleted) return false;
+          deleted = true;
+          return true;
+        }
+      },
+      transactionRepo: { save: async () => {} },
+      transactionManager: { withTransaction: async (fn) => fn({}) }
+    });
+
+    const r1 = await useCase.execute('acc-1', 'u1');
+    assert.ok(r1.refundAmount > 0);
+    await assert.rejects(() => useCase.execute('acc-1', 'u1'));
+    assert.equal(balanceCredited, r1.refundAmount);
+  });
+
+  it('OtpCache.generateCode returns 6-digit numeric string', () => {
+    const code = defaultOtpCache.generateCode();
+    assert.match(code, /^\d{6}$/);
+  });
+
+  it('collectSystemTelemetry returns valid cpu, memory, and network structure', async () => {
+    const data = await collectSystemTelemetry();
+    assert.ok(data.cpu.cores >= 1);
+    assert.equal(typeof data.cpu.usagePercent, 'number');
+    assert.ok(data.memory.totalBytes > 0);
+  });
+
+  it('BillingUseCase.scheduleNextPendingSweep schedules 0 timers when idle and arms 1 timer when PENDING exists', async () => {
+    const txs = [];
+    const billing = new BillingUseCase(
+      { findById: async () => ({ id: 'u1', balance: 0 }) },
+      { search: async () => ({ items: txs }) },
+      null
+    );
+
+    const idleRes = await billing.scheduleNextPendingSweep();
+    assert.equal(idleRes.scheduled, false);
+    assert.equal(billing._pendingSweepTimer, null);
+
+    txs.push({ id: 'tx1', type: 'TOPUP', status: 'PENDING', orderCode: 123456, createdAt: new Date() });
+    const armedRes = await billing.scheduleNextPendingSweep();
+    assert.equal(armedRes.scheduled, true);
+    assert.ok(billing._pendingSweepTimer);
+
+    billing.stopPendingSweepTimer();
+    assert.equal(billing._pendingSweepTimer, null);
+  });
+
+  it('Voucher.assertApplicable enforces startsAt, applicablePlans, applicableActions, and minDurationMonths', () => {
+    const futureVoucher = new Voucher({
+      code: 'FUTURE10',
+      discountPercent: 10,
+      startsAt: new Date(Date.now() + 3600000)
+    });
+    assert.throws(() => futureVoucher.assertApplicable({ plan: 'FULL', action: 'RENTAL', durationMonths: 1 }));
+
+    const scopedVoucher = new Voucher({
+      code: 'FULL3M',
+      discountPercent: 20,
+      applicablePlans: 'FULL',
+      applicableActions: 'RENTAL',
+      minDurationMonths: 3,
+      minOrder: 30000
+    });
+    assert.throws(() => scopedVoucher.assertApplicable({ plan: 'UPXU', action: 'RENTAL', durationMonths: 3, orderAmount: 50000 }));
+    assert.throws(() => scopedVoucher.assertApplicable({ plan: null, action: 'RENTAL', durationMonths: 3, orderAmount: 50000 }));
+    assert.throws(() => scopedVoucher.assertApplicable({ plan: 'FULL', action: 'RENEWAL', durationMonths: 3, orderAmount: 50000 }));
+    assert.throws(() => scopedVoucher.assertApplicable({ plan: 'FULL', action: null, durationMonths: 3, orderAmount: 50000 }));
+    assert.throws(() => scopedVoucher.assertApplicable({ plan: 'FULL', action: 'RENTAL', durationMonths: 1, orderAmount: 50000 }));
+    assert.throws(() => scopedVoucher.assertApplicable({ plan: 'FULL', action: 'RENTAL', durationMonths: null, orderAmount: 50000 }));
+    assert.throws(() => scopedVoucher.assertApplicable({ plan: 'FULL', action: 'RENTAL', durationMonths: 3, orderAmount: 0 }));
+    assert.throws(() => scopedVoucher.assertApplicable({ plan: 'FULL', action: 'RENTAL', durationMonths: 3, orderAmount: 10000 }));
+    assert.doesNotThrow(() => scopedVoucher.assertApplicable({ plan: 'FULL', action: 'RENTAL', durationMonths: 3, orderAmount: 50000 }));
+  });
+});

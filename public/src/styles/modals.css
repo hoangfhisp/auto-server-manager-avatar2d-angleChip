@@ -3817,3 +3817,208 @@ select.rms-rounds-select {
     min-height: 44px;
   }
 }
+
+/* Voucher Modal Required Star, Help Tooltips & Scoping Controls */
+.voucher-required-star {
+  color: var(--apple-red);
+  margin-left: 3px;
+  font-weight: 700;
+}
+
+.voucher-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.voucher-help-tip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--glass-border-subtle);
+  cursor: help;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.voucher-help-tip:hover,
+.voucher-help-tip:focus {
+  color: var(--text-primary);
+  border-color: var(--apple-blue);
+  background: rgba(10, 132, 255, 0.16);
+  outline: none;
+}
+
+.voucher-help-tip::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 240px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.96);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: normal;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.15s ease;
+  z-index: 10050;
+}
+
+.voucher-help-tip:hover::after,
+.voucher-help-tip:focus::after {
+  opacity: 1;
+  visibility: visible;
+}
+
+.voucher-plan-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.voucher-desc-group {
+  flex: 2;
+}
+
+.voucher-active-group {
+  display: flex;
+  align-items: flex-end;
+  padding-bottom: 8px;
+}
+
+.voucher-active-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  margin: 0;
+}
+
+.voucher-inactive-badge {
+  margin-left: 6px;
+  font-size: 10px;
+}
+
+.voucher-desc-sub {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  margin-top: 2px;
+}
+
+.voucher-meta-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.voucher-scope-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.voucher-scope-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(10, 132, 255, 0.12);
+  color: var(--apple-blue);
+  border: 1px solid rgba(10, 132, 255, 0.25);
+}
+
+.voucher-scope-pill.is-action {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+  border-color: var(--glass-border-subtle);
+}
+
+.voucher-switch {
+  position: relative;
+  display: inline-block;
+  width: 34px;
+  height: 19px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.voucher-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.voucher-switch-slider {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.35);
+  transition: background 0.2s ease;
+}
+
+.voucher-switch-slider::before {
+  content: '';
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  left: 2px;
+  top: 2px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.2s ease;
+}
+
+.voucher-switch input:checked + .voucher-switch-slider {
+  background: var(--apple-green);
+}
+
+.voucher-switch input:checked + .voucher-switch-slider::before {
+  transform: translateX(15px);
+}
+
+.voucher-mobile-title-wrap,
+.voucher-mobile-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+input[type="datetime-local"].form-control {
+  color-scheme: dark;
+}
+
+[data-theme="light"] input[type="datetime-local"].form-control {
+  color-scheme: light;
+}
+
+[data-theme="light"] .voucher-switch-slider {
+  background: rgba(100, 116, 139, 0.38);
+}
+
+[data-theme="light"] .voucher-scope-pill.is-action {
+  background: rgba(15, 23, 42, 0.06);
+  color: #334155;
+  border-color: rgba(15, 23, 42, 0.14);
+}
