@@ -174,7 +174,10 @@ class BillingController {
       const result = await this.billingUseCase.checkVoucher({
         code: body.code,
         orderAmount: body.orderAmount,
-        userId
+        userId,
+        plan: body.plan || null,
+        action: body.action || null,
+        durationMonths: body.durationMonths !== undefined ? body.durationMonths : null
       });
       return sendJson(res, 200, ApiResponse.success(result, 'Áp dụng mã giảm giá thành công!'));
     } catch (err) {

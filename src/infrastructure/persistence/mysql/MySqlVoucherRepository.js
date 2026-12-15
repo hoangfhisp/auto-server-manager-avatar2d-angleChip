@@ -1,7 +1,7 @@
 const IVoucherRepository = require('../../../domain/repositories/IVoucherRepository');
 const Voucher = require('../../../domain/entities/Voucher');
 const { vouchers } = require('../../database/drizzleSchema');
-const { eq, desc, sql, and, lt, isNull, or, gt } = require('drizzle-orm');
+const { eq, desc, sql, and, lt, isNull, or, gt, lte } = require('drizzle-orm');
 
 /**
  * MySqlVoucherRepository (Infrastructure Layer - Adapter)
@@ -28,13 +28,18 @@ class MySqlVoucherRepository extends IVoucherRepository {
     return new Voucher({
       id: row.id,
       code: row.code,
+      description: row.description !== undefined ? row.description : null,
       discountPercent: row.discountPercent !== undefined ? row.discountPercent : row.discount_percent,
       discountAmount: row.discountAmount !== undefined ? row.discountAmount : row.discount_amount,
       maxDiscountAmount: row.maxDiscountAmount !== undefined ? row.maxDiscountAmount : (row.max_discount_amount || 0),
       minOrder: row.minOrder !== undefined ? row.minOrder : row.min_order,
+      applicablePlans: row.applicablePlans !== undefined ? row.applicablePlans : row.applicable_plans,
+      applicableActions: row.applicableActions !== undefined ? row.applicableActions : (row.applicable_actions || 'ALL'),
+      minDurationMonths: row.minDurationMonths !== undefined ? row.minDurationMonths : (row.min_duration_months || 1),
       maxUses: row.maxUses !== undefined ? row.maxUses : row.max_uses,
       maxUsesPerUser: row.maxUsesPerUser !== undefined ? row.maxUsesPerUser : (row.max_uses_per_user || 1),
       usedCount: row.usedCount !== undefined ? row.usedCount : row.used_count,
+      startsAt: row.startsAt !== undefined ? row.startsAt : row.starts_at,
       expiresAt: row.expiresAt !== undefined ? row.expiresAt : row.expires_at,
       isActive: Boolean(row.isActive !== undefined ? row.isActive : row.is_active),
       createdAt: row.createdAt !== undefined ? row.createdAt : row.created_at,
@@ -82,6 +87,7 @@ class MySqlVoucherRepository extends IVoucherRepository {
           lt(vouchers.usedCount, vouchers.maxUses),
           eq(vouchers.isActive, true),
           isNull(vouchers.deletedAt),
+          or(isNull(vouchers.startsAt), lte(vouchers.startsAt, new Date())),
           or(isNull(vouchers.expiresAt), gt(vouchers.expiresAt, new Date()))
         )
       );
@@ -115,13 +121,18 @@ class MySqlVoucherRepository extends IVoucherRepository {
     const values = {
       id: entity.id,
       code: entity.code,
+      description: entity.description,
       discountPercent: entity.discountPercent,
       discountAmount: entity.discountAmount,
       maxDiscountAmount: entity.maxDiscountAmount,
       minOrder: entity.minOrder,
+      applicablePlans: entity.applicablePlans,
+      applicableActions: entity.applicableActions,
+      minDurationMonths: entity.minDurationMonths,
       maxUses: entity.maxUses,
       maxUsesPerUser: entity.maxUsesPerUser,
       usedCount: entity.usedCount,
+      startsAt: entity.startsAt ? new Date(entity.startsAt) : null,
       expiresAt: entity.expiresAt ? new Date(entity.expiresAt) : null,
       isActive: entity.isActive,
       deletedAt: entity.deletedAt ? new Date(entity.deletedAt) : null

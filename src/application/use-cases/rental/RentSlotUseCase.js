@@ -57,6 +57,9 @@ class RentSlotUseCase {
     if (!cleanUsername) {
       throw new BadRequestException('Tên tài khoản game không được để trống!');
     }
+    if (/[/\\]|\.\.|[\r\n\0]/.test(cleanUsername)) {
+      throw new BadRequestException('Tên tài khoản game chứa ký tự không hợp lệ!');
+    }
 
     // 1. Kiểm tra xem nick game có đang được treo/thuê hoạt động ở slot khác không
     let activeExisting = null;
@@ -123,7 +126,12 @@ class RentSlotUseCase {
     let appliedVoucher = null;
     if (voucherCode) {
       const v = await this.voucherRepo.findByCode(voucherCode);
-      if (v && v.isValid()) {
+      if (v) {
+        if (typeof v.assertApplicable === 'function') {
+          v.assertApplicable({ plan, action: 'RENTAL', durationMonths: months, orderAmount: amountAfterDurationDiscount });
+        } else if (!v.isValid()) {
+          throw new BadRequestException(`Mã giảm giá [${voucherCode}] không tồn tại hoặc đã hết hạn!`);
+        }
         const userUsage = await this.transactionRepo.countVoucherUsesByUser(userId, v.code);
         if (userUsage >= v.maxUsesPerUser) {
           throw new BadRequestException(`Bạn đã sử dụng mã giảm giá [${v.code}] đạt giới hạn cho phép (${v.maxUsesPerUser} lần/tài khoản)!`);
@@ -338,7 +346,12 @@ class RentSlotUseCase {
     let appliedVoucher = null;
     if (voucherCode) {
       const v = await this.voucherRepo.findByCode(voucherCode);
-      if (v && v.isValid()) {
+      if (v) {
+        if (typeof v.assertApplicable === 'function') {
+          v.assertApplicable({ plan: effectivePlan, action: 'RENEWAL', durationMonths: months, orderAmount: amountAfterDurationDiscount });
+        } else if (!v.isValid()) {
+          throw new BadRequestException(`Mã giảm giá [${voucherCode}] không tồn tại hoặc đã hết hạn!`);
+        }
         const userUsage = await this.transactionRepo.countVoucherUsesByUser(userId, v.code);
         if (userUsage >= v.maxUsesPerUser) {
           throw new BadRequestException(`Bạn đã sử dụng mã giảm giá [${v.code}] đạt giới hạn cho phép (${v.maxUsesPerUser} lần/tài khoản)!`);

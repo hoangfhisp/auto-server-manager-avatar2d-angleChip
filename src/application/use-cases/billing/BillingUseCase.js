@@ -28,6 +28,72 @@ class BillingUseCase {
       sseEventBus,
       auditLogService
     });
+    this._pendingSweepTimer = null;
+    this._pendingSweepTargetMs = null;
+  }
+
+  stopPendingSweepTimer() {
+    if (this._pendingSweepTimer) {
+      clearTimeout(this._pendingSweepTimer);
+      this._pendingSweepTimer = null;
+    }
+    this._pendingSweepTargetMs = null;
+  }
+
+  schedulePendingSweepAt(targetMs) {
+    if (!Number.isFinite(targetMs)) return;
+    if (this._pendingSweepTimer && this._pendingSweepTargetMs !== null && this._pendingSweepTargetMs <= targetMs) {
+      return;
+    }
+    this.stopPendingSweepTimer();
+    const delayMs = Math.max(1000, targetMs - Date.now());
+    this._pendingSweepTargetMs = targetMs;
+    this._pendingSweepTimer = setTimeout(() => {
+      this._pendingSweepTimer = null;
+      this._pendingSweepTargetMs = null;
+      this.cleanupStalePendingPayOsOrders({ maxAgeMinutes: 15 })
+        .catch(() => {})
+        .finally(() => {
+          this.scheduleNextPendingSweep({ maxAgeMinutes: 15 }).catch(() => {});
+        });
+    }, delayMs);
+    if (this._pendingSweepTimer.unref) {
+      this._pendingSweepTimer.unref();
+    }
+  }
+
+  async _listPendingPayOsTransactions() {
+    if (!this.transactionRepo) return [];
+    let list = [];
+    if (typeof this.transactionRepo.search === 'function') {
+      const res = await this.transactionRepo.search({ page: 1, limit: 500, type: 'TOPUP', status: 'PENDING' });
+      list = Array.isArray(res?.items) ? res.items : [];
+    } else if (typeof this.transactionRepo.findAll === 'function') {
+      const all = await this.transactionRepo.findAll(1000, 0);
+      list = (Array.isArray(all) ? all : []).filter((t) => t.type === 'TOPUP' && t.status === 'PENDING');
+    } else if (this.transactionRepo.txs instanceof Map) {
+      list = Array.from(this.transactionRepo.txs.values()).filter((t) => t.type === 'TOPUP' && t.status === 'PENDING');
+    }
+    return list.filter((t) => t && t.orderCode && String(t.status).toUpperCase() === 'PENDING');
+  }
+
+  async scheduleNextPendingSweep({ maxAgeMinutes = 15 } = {}) {
+    const pending = await this._listPendingPayOsTransactions();
+    if (pending.length === 0) {
+      this.stopPendingSweepTimer();
+      return { scheduled: false, pendingCount: 0 };
+    }
+    const ageMs = Math.max(1, Number(maxAgeMinutes) || 15) * 60 * 1000;
+    let earliestMs = Infinity;
+    for (const tx of pending) {
+      const createdMs = tx.createdAt ? new Date(tx.createdAt).getTime() : Date.now();
+      if (Number.isFinite(createdMs) && createdMs < earliestMs) {
+        earliestMs = createdMs;
+      }
+    }
+    const targetMs = (Number.isFinite(earliestMs) ? earliestMs : Date.now()) + ageMs + 5000;
+    this.schedulePendingSweepAt(targetMs);
+    return { scheduled: true, pendingCount: pending.length, targetMs };
   }
 
   async getCombinedHistory(userId, options = {}) {
@@ -56,10 +122,23 @@ class BillingUseCase {
 
     const offset = (page - 1) * limit;
 
-    const [txs, total] = await Promise.all([
+    let [txs, total] = await Promise.all([
       this.transactionRepo.findByUserId(userId, { limit, offset, types }),
       this.transactionRepo.countByUserId(userId, types)
     ]);
+
+    const staleCutoffMs = Date.now() - 15 * 60 * 1000;
+    const hasStalePending = txs.some((t) =>
+      t && t.type === 'TOPUP' && String(t.status).toUpperCase() === 'PENDING' &&
+      t.orderCode && t.createdAt && new Date(t.createdAt).getTime() <= staleCutoffMs
+    );
+    if (hasStalePending) {
+      await this.cleanupStalePendingPayOsOrders({ maxAgeMinutes: 15 }).catch(() => {});
+      [txs, total] = await Promise.all([
+        this.transactionRepo.findByUserId(userId, { limit, offset, types }),
+        this.transactionRepo.countByUserId(userId, types)
+      ]);
+    }
 
     const totalPages = Math.ceil(total / limit) || 1;
     const hasMore = page < totalPages;
@@ -276,6 +355,8 @@ class BillingUseCase {
     });
     await this.transactionRepo.save(pendingTx);
 
+    this.schedulePendingSweepAt(Date.now() + 15 * 60 * 1000 + 5000);
+
     return {
       orderCode,
       amount: rawAmount,
@@ -466,6 +547,8 @@ class BillingUseCase {
 
     const updatedUser = await this.userRepo.findById(userId);
 
+    this.scheduleNextPendingSweep({ maxAgeMinutes: 15 }).catch(() => {});
+
     return {
       orderCode: orderData?.orderCode || orderCode,
       status: orderData?.status || tx.status,
@@ -508,6 +591,10 @@ class BillingUseCase {
         await this.transactionRepo.update(tx.id, { status: 'CANCELLED' });
       }
     }
+
+    this.schedulePendingSweepAt(Date.now() + 15 * 60 * 1000 + 5000);
+
+    this.scheduleNextPendingSweep({ maxAgeMinutes: 15 }).catch(() => {});
 
     return {
       orderCode,
@@ -656,6 +743,8 @@ class BillingUseCase {
       } catch (e) {}
     }
 
+    this.scheduleNextPendingSweep({ maxAgeMinutes: 15 }).catch(() => {});
+
     return { success: true, message: 'Đã cộng tiền tự động thành công!' };
   }
 
@@ -704,13 +793,16 @@ class BillingUseCase {
     return exec();
   }
 
-  async checkVoucher({ code, orderAmount = 0, userId = null }) {
+  async checkVoucher({ code, orderAmount = 0, userId = null, plan = null, action = null, durationMonths = null }) {
     if (!code) throw new BadRequestException('Vui lòng nhập mã voucher!');
     const v = await this.voucherRepo.findByCode(code);
     if (!v) {
       throw new BadRequestException(`Mã voucher [${code.toUpperCase()}] không tồn tại!`);
     }
-    if (!v.isValid()) {
+    const amount = Math.max(0, parseInt(orderAmount || 0, 10));
+    if (typeof v.assertApplicable === 'function') {
+      v.assertApplicable({ plan, action, durationMonths, orderAmount: amount });
+    } else if (!v.isValid()) {
       throw new BadRequestException(`Mã voucher [${code.toUpperCase()}] đã hết hạn hoặc hết lượt sử dụng!`);
     }
 
@@ -721,18 +813,23 @@ class BillingUseCase {
       }
     }
 
-    const amount = Math.max(0, parseInt(orderAmount || 0, 10));
-    if (amount > 0 && amount < v.minOrder) {
+    if (v.minOrder > 0 && amount < v.minOrder) {
       throw new BadRequestException(`Đơn hàng tối thiểu để áp dụng mã này là ${formatMoney(v.minOrder)}đ!`);
     }
 
     const discount = v.calculateDiscount(amount);
     return {
       code: v.code,
+      description: v.description || null,
       discountPercent: v.discountPercent,
       discountAmount: v.discountAmount,
       maxDiscountAmount: v.maxDiscountAmount,
       minOrder: v.minOrder,
+      applicablePlans: v.applicablePlans || null,
+      applicableActions: v.applicableActions || 'ALL',
+      minDurationMonths: v.minDurationMonths || 1,
+      startsAt: v.startsAt ? v.startsAt.toISOString() : null,
+      expiresAt: v.expiresAt ? v.expiresAt.toISOString() : null,
       maxUsesPerUser: v.maxUsesPerUser,
       calculatedDiscount: discount,
       isValid: true
@@ -744,11 +841,11 @@ class BillingUseCase {
    * - If PayOS reports PAID -> settles & credits wallet atomically (never drops paid orders).
    * - Otherwise (EXPIRED/CANCELLED or unreachable & older than maxAgeMinutes) -> marks CANCELLED.
    */
-  async cleanupStalePendingPayOsOrders({ maxAgeMinutes = 30, actor = null } = {}) {
+  async cleanupStalePendingPayOsOrders({ maxAgeMinutes = 15, actor = null } = {}) {
     if (!this.transactionRepo) {
       return { checked: 0, settled: 0, cancelled: 0, errors: [] };
     }
-    const cutoffMs = Date.now() - Math.max(1, Number(maxAgeMinutes) || 30) * 60 * 1000;
+    const cutoffMs = Date.now() - Math.max(1, Number(maxAgeMinutes) || 15) * 60 * 1000;
     let list = [];
     if (typeof this.transactionRepo.search === 'function') {
       const res = await this.transactionRepo.search({ page: 1, limit: 500, type: 'TOPUP', status: 'PENDING' });
@@ -786,6 +883,10 @@ class BillingUseCase {
           await this.verifyAndCompletePayOsOrder({ orderCode: tx.orderCode, userId: tx.userId });
           settled += 1;
           continue;
+        }
+
+        if (this.payOsService && typeof this.payOsService.cancelPaymentLink === 'function' && gwStatus !== 'CANCELLED' && gwStatus !== 'EXPIRED') {
+          await this.payOsService.cancelPaymentLink(tx.orderCode, 'Hết hạn thanh toán').catch(() => {});
         }
 
         if (typeof this.transactionRepo.claimPendingTransaction === 'function') {
