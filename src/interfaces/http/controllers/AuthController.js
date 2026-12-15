@@ -21,7 +21,14 @@ class AuthController {
   }
 
   _getClientIp(req) {
-    return req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown';
+    const remoteAddr = req.socket?.remoteAddress || 'unknown';
+    const isTrustedLocalProxy = remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1';
+    const trustProxy = isTrustedLocalProxy || process.env.TRUST_PROXY === 'true';
+    if (trustProxy) {
+      const forwarded = req.headers['x-forwarded-for']?.split(',')[0]?.trim();
+      if (forwarded) return forwarded;
+    }
+    return remoteAddr;
   }
 
   async register(req, res, sendJson, parseJsonBody) {

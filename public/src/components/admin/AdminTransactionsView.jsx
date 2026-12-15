@@ -505,7 +505,7 @@
       setNewVoucherMinOrder(v.minOrder || 0);
       setNewVoucherMinDurationMonths(v.minDurationMonths || 1);
       setNewVoucherApplicableActions(v.applicableActions || 'ALL');
-      setNewVoucherApplicablePlan(v.applicablePlans ? String(v.applicablePlans).split(',')[0].trim() : '');
+      setNewVoucherApplicablePlan(v.applicablePlans ? String(v.applicablePlans).trim().toUpperCase() : '');
       setNewVoucherStartsAt(toDateTimeLocalInput(v.startsAt));
       setNewVoucherExpiresAt(toDateTimeLocalInput(v.expiresAt));
       setVoucherModalOpen(true);
@@ -1888,7 +1888,10 @@
                     onChange={(val) => setNewVoucherApplicablePlan(val)}
                     options={[
                       { value: '', label: 'Tất cả các gói' },
-                      ...voucherPlanOptions
+                      ...voucherPlanOptions,
+                      ...(newVoucherApplicablePlan && !voucherPlanOptions.some((o) => o.value === newVoucherApplicablePlan)
+                        ? [{ value: newVoucherApplicablePlan, label: `Nhiều gói (${newVoucherApplicablePlan})` }]
+                        : [])
                     ]}
                   />
                 </div>

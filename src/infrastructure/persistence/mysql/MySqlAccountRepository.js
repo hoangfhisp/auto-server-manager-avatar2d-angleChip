@@ -223,9 +223,9 @@ class MySqlAccountRepository extends IAccountRepository {
    * Returns true if this worker claimed the cancellation, false if already cancelled.
    */
   async softDeleteIfActive(id, { deletedAt = null, rentalExpiresAt = null } = {}, connection = null) {
-    const db = this._db(connection);
-    const now = deletedAt ? DateTimeUtil.toDate(deletedAt) : DateTimeUtil.toDate();
-    const exp = rentalExpiresAt ? DateTimeUtil.toDate(rentalExpiresAt) : now;
+    const db = this._getDb(connection);
+    const now = deletedAt ? new Date(deletedAt) : new Date();
+    const exp = rentalExpiresAt ? new Date(rentalExpiresAt) : now;
     const result = await db.update(accounts)
       .set({
         deletedAt: now,

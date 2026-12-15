@@ -4022,3 +4022,15 @@ input[type="datetime-local"].form-control {
   color: #334155;
   border-color: rgba(15, 23, 42, 0.14);
 }
+
+.rent-plans-loading,
+.rent-plans-error {
+  padding: 22px 12px;
+  text-align: center;
+}
+
+.rent-plans-error-msg {
+  color: var(--apple-red);
+  margin: 0 0 12px 0;
+  font-size: 13px;
+}

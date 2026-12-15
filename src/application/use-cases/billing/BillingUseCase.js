@@ -30,6 +30,7 @@ class BillingUseCase {
     });
     this._pendingSweepTimer = null;
     this._pendingSweepTargetMs = null;
+    this._pendingSweepFailures = 0;
   }
 
   stopPendingSweepTimer() {
@@ -52,9 +53,20 @@ class BillingUseCase {
       this._pendingSweepTimer = null;
       this._pendingSweepTargetMs = null;
       this.cleanupStalePendingPayOsOrders({ maxAgeMinutes: 15 })
-        .catch(() => {})
-        .finally(() => {
+        .then((res) => {
+          if (res && Array.isArray(res.errors) && res.errors.length > 0) {
+            this._pendingSweepFailures += 1;
+            const backoffMs = Math.min(15 * 60 * 1000, 30000 * Math.pow(2, Math.min(5, this._pendingSweepFailures - 1)));
+            this.schedulePendingSweepAt(Date.now() + backoffMs);
+            return;
+          }
+          this._pendingSweepFailures = 0;
           this.scheduleNextPendingSweep({ maxAgeMinutes: 15 }).catch(() => {});
+        })
+        .catch(() => {
+          this._pendingSweepFailures += 1;
+          const backoffMs = Math.min(15 * 60 * 1000, 30000 * Math.pow(2, Math.min(5, this._pendingSweepFailures - 1)));
+          this.schedulePendingSweepAt(Date.now() + backoffMs);
         });
     }, delayMs);
     if (this._pendingSweepTimer.unref) {
@@ -78,22 +90,40 @@ class BillingUseCase {
   }
 
   async scheduleNextPendingSweep({ maxAgeMinutes = 15 } = {}) {
-    const pending = await this._listPendingPayOsTransactions();
-    if (pending.length === 0) {
-      this.stopPendingSweepTimer();
-      return { scheduled: false, pendingCount: 0 };
-    }
     const ageMs = Math.max(1, Number(maxAgeMinutes) || 15) * 60 * 1000;
     let earliestMs = Infinity;
-    for (const tx of pending) {
-      const createdMs = tx.createdAt ? new Date(tx.createdAt).getTime() : Date.now();
-      if (Number.isFinite(createdMs) && createdMs < earliestMs) {
-        earliestMs = createdMs;
+    let pendingCount = 0;
+
+    if (this.transactionRepo && typeof this.transactionRepo.findOldestPendingPayOsOrder === 'function') {
+      const oldest = await this.transactionRepo.findOldestPendingPayOsOrder();
+      if (!oldest) {
+        this.stopPendingSweepTimer();
+        return { scheduled: false, pendingCount: 0 };
+      }
+      pendingCount = 1;
+      earliestMs = oldest.createdAt ? new Date(oldest.createdAt).getTime() : Date.now();
+    } else {
+      const pending = await this._listPendingPayOsTransactions();
+      if (pending.length === 0) {
+        this.stopPendingSweepTimer();
+        return { scheduled: false, pendingCount: 0 };
+      }
+      pendingCount = pending.length;
+      for (const tx of pending) {
+        const createdMs = tx.createdAt ? new Date(tx.createdAt).getTime() : Date.now();
+        if (Number.isFinite(createdMs) && createdMs < earliestMs) {
+          earliestMs = createdMs;
+        }
       }
     }
-    const targetMs = (Number.isFinite(earliestMs) ? earliestMs : Date.now()) + ageMs + 5000;
+
+    const rawTargetMs = (Number.isFinite(earliestMs) ? earliestMs : Date.now()) + ageMs + 5000;
+    const minBackoffTarget = this._pendingSweepFailures > 0
+      ? Date.now() + Math.min(15 * 60 * 1000, 30000 * Math.pow(2, Math.min(5, this._pendingSweepFailures - 1)))
+      : 0;
+    const targetMs = Math.max(rawTargetMs, minBackoffTarget);
     this.schedulePendingSweepAt(targetMs);
-    return { scheduled: true, pendingCount: pending.length, targetMs };
+    return { scheduled: true, pendingCount, targetMs };
   }
 
   async getCombinedHistory(userId, options = {}) {
@@ -846,22 +876,17 @@ class BillingUseCase {
       return { checked: 0, settled: 0, cancelled: 0, errors: [] };
     }
     const cutoffMs = Date.now() - Math.max(1, Number(maxAgeMinutes) || 15) * 60 * 1000;
-    let list = [];
-    if (typeof this.transactionRepo.search === 'function') {
-      const res = await this.transactionRepo.search({ page: 1, limit: 500, type: 'TOPUP', status: 'PENDING' });
-      list = Array.isArray(res?.items) ? res.items : [];
-    } else if (typeof this.transactionRepo.findAll === 'function') {
-      const all = await this.transactionRepo.findAll(1000, 0);
-      list = (Array.isArray(all) ? all : []).filter((t) => t.type === 'TOPUP' && t.status === 'PENDING');
-    } else if (this.transactionRepo.txs instanceof Map) {
-      list = Array.from(this.transactionRepo.txs.values()).filter((t) => t.type === 'TOPUP' && t.status === 'PENDING');
+    let staleOrders = [];
+    if (typeof this.transactionRepo.findStalePendingPayOsOrders === 'function') {
+      staleOrders = await this.transactionRepo.findStalePendingPayOsOrders(new Date(cutoffMs), 500);
+    } else {
+      const list = await this._listPendingPayOsTransactions();
+      staleOrders = list.filter((t) => {
+        if (!t || !t.orderCode || String(t.status).toUpperCase() !== 'PENDING') return false;
+        const createdMs = t.createdAt ? new Date(t.createdAt).getTime() : 0;
+        return createdMs > 0 && createdMs <= cutoffMs;
+      });
     }
-
-    const staleOrders = list.filter((t) => {
-      if (!t || !t.orderCode || String(t.status).toUpperCase() !== 'PENDING') return false;
-      const createdMs = t.createdAt ? new Date(t.createdAt).getTime() : 0;
-      return createdMs > 0 && createdMs <= cutoffMs;
-    });
 
     let settled = 0;
     let cancelled = 0;

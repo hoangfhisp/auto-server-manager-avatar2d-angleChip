@@ -15,6 +15,8 @@ const CrossProcessBus = require('../src/infrastructure/ipc/CrossProcessBus');
 const { collectSystemTelemetry } = require('../src/shared/utils/systemTelemetry');
 const BillingUseCase = require('../src/application/use-cases/billing/BillingUseCase');
 const Voucher = require('../src/domain/entities/Voucher');
+const MySqlAccountRepository = require('../src/infrastructure/persistence/mysql/MySqlAccountRepository');
+const AuthController = require('../src/interfaces/http/controllers/AuthController');
 
 describe('Security Hardening & Bug Fixes', () => {
   it('AuthService.refresh() updates lastLoginAt on token rotation', async () => {
@@ -227,5 +229,58 @@ describe('Security Hardening & Bug Fixes', () => {
     assert.throws(() => scopedVoucher.assertApplicable({ plan: 'FULL', action: 'RENTAL', durationMonths: 3, orderAmount: 0 }));
     assert.throws(() => scopedVoucher.assertApplicable({ plan: 'FULL', action: 'RENTAL', durationMonths: 3, orderAmount: 10000 }));
     assert.doesNotThrow(() => scopedVoucher.assertApplicable({ plan: 'FULL', action: 'RENTAL', durationMonths: 3, orderAmount: 50000 }));
+  });
+
+  it('MySqlAccountRepository.softDeleteIfActive uses _getDb and standard Date cleanly', async () => {
+    let whereCalled = false;
+    const fakeDrizzle = {
+      getDb: () => ({
+        update: () => ({
+          set: () => ({
+            where: async () => {
+              whereCalled = true;
+              return [{ affectedRows: 1 }];
+            }
+          })
+        })
+      })
+    };
+    const repo = new MySqlAccountRepository(null, fakeDrizzle);
+    const ok = await repo.softDeleteIfActive('acc-1', { deletedAt: new Date(), rentalExpiresAt: new Date() });
+    assert.equal(ok, true);
+    assert.equal(whereCalled, true);
+  });
+
+  it('BillingUseCase applies exponential backoff on settlement errors and uses findOldestPendingPayOsOrder', async () => {
+    const oldestCreated = new Date(Date.now() - 20 * 60 * 1000);
+    const billing = new BillingUseCase(
+      { findById: async () => ({ id: 'u1', balance: 0 }) },
+      {
+        findOldestPendingPayOsOrder: async () => ({ id: 'tx-old', type: 'TOPUP', status: 'PENDING', orderCode: 999, createdAt: oldestCreated }),
+        findStalePendingPayOsOrders: async () => [{ id: 'tx-old', userId: 'u1', type: 'TOPUP', status: 'PENDING', orderCode: 999, createdAt: oldestCreated }]
+      },
+      null,
+      null,
+      { getPaymentLinkInformation: async () => ({ status: 'PAID' }) }
+    );
+    billing.verifyAndCompletePayOsOrder = async () => { throw new Error('DB transient error'); };
+
+    const cleanupRes = await billing.cleanupStalePendingPayOsOrders({ maxAgeMinutes: 15 });
+    assert.equal(cleanupRes.errors.length, 1);
+
+    billing._pendingSweepFailures = 2;
+    const sched = await billing.scheduleNextPendingSweep({ maxAgeMinutes: 15 });
+    assert.equal(sched.scheduled, true);
+    assert.ok(sched.targetMs >= Date.now() + 55000);
+    billing.stopPendingSweepTimer();
+  });
+
+  it('AuthController._getClientIp ignores X-Forwarded-For from untrusted direct callers', () => {
+    const ctrl = new AuthController({});
+    const directReq = { headers: { 'x-forwarded-for': '1.2.3.4' }, socket: { remoteAddress: '203.0.113.10' } };
+    assert.equal(ctrl._getClientIp(directReq), '203.0.113.10');
+
+    const proxiedReq = { headers: { 'x-forwarded-for': '1.2.3.4' }, socket: { remoteAddress: '127.0.0.1' } };
+    assert.equal(ctrl._getClientIp(proxiedReq), '1.2.3.4');
   });
 });

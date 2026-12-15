@@ -30,6 +30,7 @@ window.RentSlotModal = function RentSlotModal({
   const [plans, setPlans] = React.useState(() => _cachedRentalPlans || {});
   const [durationDiscounts, setDurationDiscounts] = React.useState(() => _cachedDurationDiscounts || { 1: 0, 3: 0, 6: 0, 12: 0 });
   const [loadingPlans, setLoadingPlans] = React.useState(() => !_cachedRentalPlans);
+  const [plansError, setPlansError] = React.useState('');
 
   const [username, setUsername] = React.useState(accountToRenew?.username || '');
   const [password, setPassword] = React.useState('');
@@ -56,38 +57,41 @@ window.RentSlotModal = function RentSlotModal({
   const { formatMoney } = window.formatters;
 
   // Load plans & discounts from API (SWR: cached immediately on reopen, spinner on first load)
-  React.useEffect(() => {
-    let cancelled = false;
-    async function fetchPlans() {
-      try {
-        if (window.rentalService) {
-          const res = await window.rentalService.getPlans();
-          if (!cancelled && res && res.data) {
-            if (res.data.plans) {
-              _cachedRentalPlans = res.data.plans;
-              setPlans(res.data.plans);
-              const keys = Object.keys(res.data.plans);
-              if (keys.length > 0 && !res.data.plans[selectedPlan]) {
-                setSelectedPlan(keys[0]);
-              }
-            }
-            if (res.data.durationDiscounts) {
-              _cachedDurationDiscounts = res.data.durationDiscounts;
-              setDurationDiscounts(res.data.durationDiscounts);
-            }
+  const fetchPlans = React.useCallback(async () => {
+    setPlansError('');
+    if (!_cachedRentalPlans) setLoadingPlans(true);
+    try {
+      if (window.rentalService) {
+        const res = await window.rentalService.getPlans();
+        if (res && res.success && res.data && res.data.plans && Object.keys(res.data.plans).length > 0) {
+          _cachedRentalPlans = res.data.plans;
+          setPlans(res.data.plans);
+          const keys = Object.keys(res.data.plans);
+          if (!res.data.plans[selectedPlan]) {
+            setSelectedPlan(keys[0]);
           }
+          if (res.data.durationDiscounts) {
+            _cachedDurationDiscounts = res.data.durationDiscounts;
+            setDurationDiscounts(res.data.durationDiscounts);
+          }
+          setPlansError('');
+        } else if (!_cachedRentalPlans) {
+          setPlansError(res?.message || 'Không thể tải bảng giá gói bot. Vui lòng thử lại!');
         }
-      } catch (e) {
-        if (!cancelled && !_cachedRentalPlans) {
-          setPlans(FALLBACK_RENTAL_PLANS);
-          setDurationDiscounts(FALLBACK_DURATION_DISCOUNTS);
-        }
-      } finally {
-        if (!cancelled) setLoadingPlans(false);
+      } else if (!_cachedRentalPlans) {
+        setPlansError('Dịch vụ thuê bot chưa sẵn sàng!');
       }
+    } catch (e) {
+      if (!_cachedRentalPlans) {
+        setPlansError(e?.message || 'Không thể kết nối máy chủ để tải bảng giá!');
+      }
+    } finally {
+      setLoadingPlans(false);
     }
+  }, [selectedPlan]);
+
+  React.useEffect(() => {
     fetchPlans();
-    return () => { cancelled = true; };
   }, []);
 
   // Compute pricing & plan comparison
@@ -365,11 +369,19 @@ window.RentSlotModal = function RentSlotModal({
     >
       <form onSubmit={handleSubmit} className="rent-form">
         {loadingPlans && (
-          <div style={{ padding: '24px 0', textAlign: 'center' }}>
+          <div className="rent-plans-loading">
             <CircularSpinner size="md" text="Đang tải bảng giá gói bot..." />
           </div>
         )}
-        {!loadingPlans && (
+        {!loadingPlans && plansError && (
+          <div className="rent-plans-error">
+            <p className="rent-plans-error-msg">{plansError}</p>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={fetchPlans}>
+              Thử Lại
+            </button>
+          </div>
+        )}
+        {!loadingPlans && !plansError && Object.keys(plans).length > 0 && (
           <>
         {/* 1. Account Info: Banner in Renewal mode, input fields in Rent mode */}
         {isRenewMode ? (
@@ -639,7 +651,7 @@ window.RentSlotModal = function RentSlotModal({
             <button
               type="submit"
               className="btn btn-primary rent-submit-btn"
-              disabled={loading}
+              disabled={loading || loadingPlans || Boolean(plansError) || Object.keys(plans).length === 0}
             >
               {loading
                 ? (isRenewMode ? (isPlanChanged ? 'Đang Xử Lý Đổi Gói...' : 'Đang Xử Lý Gia Hạn...') : 'Đang Xử Lý...')
