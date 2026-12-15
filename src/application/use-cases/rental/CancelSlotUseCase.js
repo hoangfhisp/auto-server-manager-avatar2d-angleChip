@@ -132,7 +132,17 @@ class CancelSlotUseCase {
         const balanceAfter = balanceBefore + refundAmount;
         let tx = null;
 
-        await this.accountRepo.save(account, conn);
+        if (typeof this.accountRepo.softDeleteIfActive === 'function') {
+          const claimed = await this.accountRepo.softDeleteIfActive(account.id, {
+            deletedAt: account.deletedAt,
+            rentalExpiresAt: account.rentalExpiresAt
+          }, conn);
+          if (!claimed) {
+            throw new BadRequestException('Slot này đã bị hủy trước đó!');
+          }
+        } else {
+          await this.accountRepo.save(account, conn);
+        }
         if (refundAmount > 0) {
           tx = new Transaction({
             userId: user.id,

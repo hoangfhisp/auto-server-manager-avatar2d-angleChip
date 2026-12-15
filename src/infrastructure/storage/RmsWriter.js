@@ -48,6 +48,19 @@ class RmsWriter {
     return 'upxu';
   }
 
+  static _sanitizeName(raw) {
+    return String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+  }
+
+  static _assertInsideDir(dir, targetPath) {
+    const resolvedDir = path.resolve(dir) + path.sep;
+    const resolvedTarget = path.resolve(targetPath);
+    if (!resolvedTarget.startsWith(resolvedDir)) {
+      throw new Error(`Path traversal blocked: ${targetPath}`);
+    }
+    return resolvedTarget;
+  }
+
   static isLegacyAppId(account) {
     return Boolean(account && account.appId && String(account.appId).startsWith('avatar_'));
   }
@@ -250,14 +263,14 @@ class RmsWriter {
   static writeUpThueRms(account, { targetCoins, upDays }, fileId = 'file_1') {
     try {
       const suiteDirs = this.getSuiteDirs(account, fileId);
-      const cleanUser = String(account.username || account.id);
+      const cleanUser = this._sanitizeName(account.username || account.id);
 
       for (const suiteDir of suiteDirs) {
         if (!fs.existsSync(suiteDir)) {
           fs.mkdirSync(suiteDir, { recursive: true });
         }
 
-        const dataFileUser = path.join(suiteDir, `chip_${cleanUser}Data.rs`);
+        const dataFileUser = this._assertInsideDir(suiteDir, path.join(suiteDir, `chip_${cleanUser}Data.rs`));
         let xuBanDau = 0;
         let startedTs = BigInt(Date.now());
         let curUpDays = upDays !== undefined && upDays !== null ? parseInt(upDays, 10) : 0;
@@ -321,7 +334,7 @@ class RmsWriter {
   static resetUpThueRms(account, fileId = 'file_1') {
     try {
       const suiteDirs = this.getSuiteDirs(account, fileId);
-      const cleanUser = String(account.username || account.id);
+      const cleanUser = this._sanitizeName(account.username || account.id);
 
       for (const suiteDir of suiteDirs) {
         if (!fs.existsSync(suiteDir)) {
@@ -333,10 +346,10 @@ class RmsWriter {
         coinPayload.writeInt32BE(0, 4);
 
         const userCoinBuf = this.buildRecordStore(`chip_${cleanUser}Coin`, coinPayload);
-        fs.writeFileSync(path.join(suiteDir, `chip_${cleanUser}Coin.rs`), userCoinBuf);
+        fs.writeFileSync(this._assertInsideDir(suiteDir, path.join(suiteDir, `chip_${cleanUser}Coin.rs`)), userCoinBuf);
 
         const genericCoinBuf = this.buildRecordStore('chip_Coin', coinPayload);
-        fs.writeFileSync(path.join(suiteDir, 'chip_Coin.rs'), genericCoinBuf);
+        fs.writeFileSync(this._assertInsideDir(suiteDir, path.join(suiteDir, 'chip_Coin.rs')), genericCoinBuf);
 
         // Reset Data: đặt targetCoins = 0, upDays = 0, reset timestamps về hiện tại
         const now = BigInt(Date.now());
@@ -348,7 +361,7 @@ class RmsWriter {
         dataPayload.writeBigInt64BE(now, 20);     // lastUpdateTs = now
 
         const userDataBuf = this.buildRecordStore(`chip_${cleanUser}Data`, dataPayload);
-        fs.writeFileSync(path.join(suiteDir, `chip_${cleanUser}Data.rs`), userDataBuf);
+        fs.writeFileSync(this._assertInsideDir(suiteDir, path.join(suiteDir, `chip_${cleanUser}Data.rs`)), userDataBuf);
 
         const genericDataBuf = this.buildRecordStore('chip_Data', dataPayload);
         fs.writeFileSync(path.join(suiteDir, 'chip_Data.rs'), genericDataBuf);

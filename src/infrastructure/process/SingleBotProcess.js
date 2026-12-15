@@ -844,9 +844,15 @@ class SingleBotProcess extends EventEmitter {
     if (this.child && this.child.stdin && !this.child.stdin.destroyed) {
       try {
         const validAutoTypes = ['farm', 'diamond', 'kc', 'fish', 'cau_ca', 'cc', 'sell_ore', 'banda', 'stone', 'bd', 'event', 'sk', 'all'];
+        autoType = String(autoType || '').trim().toLowerCase();
+        action = String(action || '').trim().toLowerCase();
         if (!validAutoTypes.includes(autoType) && validAutoTypes.includes(action)) {
           autoType = action;
           action = 'start';
+        }
+        if (!validAutoTypes.includes(autoType) || /[\r\n\0]/.test(autoType) || (action !== 'start' && action !== 'stop')) {
+          this.emitLog('error', `🛑 [${this.account.username}] Bị chặn: Lệnh auto không hợp lệ!`);
+          return false;
         }
 
         if (action === 'start') {
@@ -877,7 +883,7 @@ class SingleBotProcess extends EventEmitter {
               }
             } else {
               const needed = featMap[autoType];
-              if (needed && !allowed.includes(needed)) {
+              if (!needed || !allowed.includes(needed)) {
                 this.emitLog('error', `🛑 [${this.account.username}] Bị chặn: Gói [${this.account.rentalPlan}] không có tính năng [${this.getFriendlyName(autoType)}]!`);
                 return false;
               }

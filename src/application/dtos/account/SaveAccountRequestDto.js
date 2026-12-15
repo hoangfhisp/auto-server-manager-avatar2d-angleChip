@@ -43,6 +43,8 @@ class SaveAccountRequestDto {
     const errors = {};
     if (!this.username) {
       errors.username = 'Tên tài khoản không được để trống!';
+    } else if (/[/\\]|\.\.|[\r\n\0]/.test(this.username)) {
+      errors.username = 'Tên tài khoản chứa ký tự không hợp lệ!';
     }
     if (!this.id && !this.password) {
       errors.password = 'Mật khẩu tài khoản không được để trống!';

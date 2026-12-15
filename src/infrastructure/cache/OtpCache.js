@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const { TooManyRequestsException } = require('../../domain/errors');
 
 /**
@@ -23,7 +24,7 @@ class OtpCache {
    * @returns {string}
    */
   generateCode() {
-    return Math.floor(100000 + Math.random() * 900000).toString();
+    return crypto.randomInt(100000, 1000000).toString();
   }
 
   /**

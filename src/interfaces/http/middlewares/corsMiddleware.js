@@ -37,7 +37,8 @@ function corsMiddleware(req, res) {
     originToSet = requestOrigin;
     allowCredentials = true;
   } else if (
-    // Allow local development addresses automatically
+    // Allow local development addresses automatically in non-production only
+    !config.app.isProd &&
     /^https?:\/\/(localhost|127\.0\.0\.1)(:[0-9]+)?$/.test(requestOrigin)
   ) {
     isAllowed = true;

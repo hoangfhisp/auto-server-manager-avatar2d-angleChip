@@ -26,9 +26,37 @@ class BotController {
   }
 
   async getStatus(req, res, sendJson) {
+    const isAdmin = Boolean(req.user && String(req.user.role || '').toUpperCase() === 'ADMIN');
+    const requesterId = req.user && req.user.sub ? String(req.user.sub) : null;
+    const botStatuses = this.multiBotManager.getAllStatuses();
+
+    if (!isAdmin) {
+      const ownInstances = {};
+      const ownRunningIds = [];
+      for (const [accId, inst] of Object.entries(botStatuses.instances || {})) {
+        if (requesterId && inst && String(inst.userId) === requesterId) {
+          ownInstances[accId] = inst;
+          if (inst.running) ownRunningIds.push(accId);
+        }
+      }
+      const payload = {
+        bot: {
+          running: ownRunningIds.length > 0,
+          runningCount: ownRunningIds.length,
+          runningAccountIds: ownRunningIds,
+          instances: ownInstances,
+          runningHmCount: 0,
+          runningDkCount: 0,
+          runningTotal: ownRunningIds.length
+        }
+      };
+      const resp = ApiResponse.success(payload, 'Lấy trạng thái hệ thống thành công');
+      Object.assign(resp, payload);
+      return sendJson(res, 200, resp);
+    }
+
     const config = await this.settingRepo.getCompleteConfig();
     const javaInfo = JavaDetector.getJavaInfo(config.javaPath);
-    const botStatuses = this.multiBotManager.getAllStatuses();
 
     let currentFileId = (await this.fileRepo.getActiveFileId()) || 'file_1';
     let accounts = await this.accountRepo.findAll();
@@ -168,13 +196,23 @@ class BotController {
       } catch (e) {}
 
       const accountId = req.params?.id || body?.id || body?.accountId;
-      let autoType = body?.autoType || 'farm';
-      let action = body?.action || 'start'; // 'start' | 'stop'
+      let rawAutoType = body?.autoType !== undefined ? body.autoType : 'farm';
+      let rawAction = body?.action !== undefined ? body.action : 'start'; // 'start' | 'stop'
 
       const validAutoTypes = ['farm', 'diamond', 'kc', 'fish', 'cau_ca', 'cc', 'sell_ore', 'banda', 'stone', 'bd', 'event', 'sk', 'all'];
+      let autoType = String(rawAutoType || '').trim().toLowerCase();
+      let action = String(rawAction || '').trim().toLowerCase();
+
       if (!validAutoTypes.includes(autoType) && validAutoTypes.includes(action)) {
-        autoType = body.action;
+        autoType = action;
         action = 'start';
+      }
+
+      if (!validAutoTypes.includes(autoType) || /[\r\n\0]/.test(autoType)) {
+        throw new BadRequestException('Loại auto không hợp lệ!');
+      }
+      if (action !== 'start' && action !== 'stop') {
+        throw new BadRequestException('Hành động auto không hợp lệ!');
       }
 
       if (!accountId) {
@@ -224,7 +262,7 @@ class BotController {
             }
           } else {
             const neededFeat = featMap[autoType];
-            if (neededFeat && !allowedFeatures.includes(neededFeat)) {
+            if (!neededFeat || !allowedFeatures.includes(neededFeat)) {
               throw new ForbiddenException(`Gói [${acc.rentalPlan}] không hỗ trợ tính năng này!`);
             }
           }
