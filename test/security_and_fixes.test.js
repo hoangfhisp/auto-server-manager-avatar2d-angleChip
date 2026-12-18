@@ -13,7 +13,7 @@ const os = require('os');
 const fs = require('fs');
 const { defaultOtpCache } = require('../src/infrastructure/cache/OtpCache');
 const CrossProcessBus = require('../src/infrastructure/ipc/CrossProcessBus');
-const { collectSystemTelemetry } = require('../src/shared/utils/systemTelemetry');
+const { collectSystemTelemetry, createBatteryReader } = require('../src/shared/utils/systemTelemetry');
 const BillingUseCase = require('../src/application/use-cases/billing/BillingUseCase');
 const Voucher = require('../src/domain/entities/Voucher');
 const MySqlAccountRepository = require('../src/infrastructure/persistence/mysql/MySqlAccountRepository');
@@ -188,6 +188,111 @@ describe('Security Hardening & Bug Fixes', () => {
     assert.ok(data.cpu.cores >= 1);
     assert.equal(typeof data.cpu.usagePercent, 'number');
     assert.ok(data.memory.totalBytes > 0);
+  });
+
+  it('createBatteryReader preserves valid cache on transient failure and uses short retry backoff', async () => {
+    let now = 10000;
+    let calls = 0;
+    const responses = [
+      { supported: false, percentage: null, isCharging: false, status: 'AC' },
+      { supported: true, percentage: 47, isCharging: true, status: 'CHARGING' },
+      { supported: false, percentage: null, isCharging: false, status: 'AC' },
+      { supported: true, percentage: 52, isCharging: true, status: 'CHARGING' }
+    ];
+    const readBattery = createBatteryReader(async () => responses[calls++], {
+      nowFn: () => now,
+      successTtlMs: 30000,
+      retryBackoffMs: [3000, 10000, 30000]
+    });
+
+    // 1. Initial cold-start failure -> retries after 3s (not 30s)
+    readBattery();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls, 1);
+    assert.equal(readBattery().supported, false);
+
+    now += 2999;
+    readBattery();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls, 1);
+
+    // 2. Retry at +3s succeeds -> cached for 30s
+    now += 1;
+    readBattery();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls, 2);
+    assert.equal(readBattery().supported, true);
+    assert.equal(readBattery().percentage, 47);
+
+    // 3. After 30s TTL, transient failure must NOT overwrite valid cached battery
+    now += 30000;
+    readBattery();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls, 3);
+    assert.equal(readBattery().supported, true);
+    assert.equal(readBattery().percentage, 47);
+
+    // 4. Recovers at +3s retry with new percentage
+    now += 3000;
+    readBattery();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls, 4);
+    assert.equal(readBattery().percentage, 52);
+  });
+
+  it('Java engine recovery logic executes cleanly via --selftest and BotIpcProtocol handles [TẠM KHÓA], [LOGIN_ATTEMPT], and disconnected status', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const { execFileSync } = require('child_process');
+    const BotIpcProtocol = require('../src/infrastructure/process/BotIpcProtocol');
+    const JavaDetector = require('../src/infrastructure/process/JavaDetector');
+
+    const parsedTempLock = BotIpcProtocol.parseLine(
+      '⚠️ [TẠM KHÓA]: Bạn bị khóa ongame vì nhập mã pin sai quá nhiều lần. Thời gian khóa dự kiến 5:54 - 18/12/2026 (OK) -> Đã đăng xuất, tự động vào lại lúc 05:59...',
+      'stdout',
+      { username: 'hoangphambmt123', proxyId: 'px1' }
+    );
+    assert.equal(parsedTempLock.logType, 'warn');
+    assert.equal(parsedTempLock.loginWatchdogAction, 'clear');
+    assert.equal(parsedTempLock.accountStatusUpdate, null);
+
+    const parsedSilentRetry = BotIpcProtocol.parseLine('[LOGIN_ATTEMPT]: {"retry":true}', 'stdout', { username: 'ol236', proxyId: 'px1' });
+    assert.equal(parsedSilentRetry.handledSpecialPacket, true);
+    assert.equal(parsedSilentRetry.loginWatchdogAction, 'reset');
+    assert.equal(parsedSilentRetry.shouldCheckProxyHealth, true);
+
+    const parsedFirstLogin = BotIpcProtocol.parseLine('[LOGIN_ATTEMPT]: {"retry":false}', 'stdout', { username: 'ol236', proxyId: 'px1' });
+    assert.equal(parsedFirstLogin.handledSpecialPacket, true);
+    assert.equal(parsedFirstLogin.loginWatchdogAction, 'reset');
+    assert.equal(parsedFirstLogin.shouldCheckProxyHealth, false);
+
+    const parsedLogout = BotIpcProtocol.parseLine(
+      '[ACCOUNT_STATUS]: {"state":"disconnected","message":"Bị đăng xuất khỏi nhân vật, đang đăng nhập lại sau 20s..."}',
+      'stdout',
+      { username: 'ol236' }
+    );
+    assert.equal(parsedLogout.handledSpecialPacket, true);
+    assert.equal(parsedLogout.accountStatusUpdate?.state, 'disconnected');
+
+    const rootDir = path.resolve(__dirname, '..');
+    const srcDir = path.join(rootDir, 'java-engine', 'src');
+    const binDir = path.join(rootDir, 'java-engine', 'bin');
+    const launcherClass = path.join(binDir, 'AvatarHeadlessLauncher.class');
+    const adapterClass = path.join(binDir, 'AvatarModAdapter.class');
+    const minClassMtime = (fs.existsSync(launcherClass) && fs.existsSync(adapterClass))
+      ? Math.min(fs.statSync(launcherClass).mtimeMs, fs.statSync(adapterClass).mtimeMs)
+      : 0;
+    const maxSrcMtime = Math.max(
+      ...fs.readdirSync(srcDir)
+        .filter((f) => f.endsWith('.java'))
+        .map((f) => fs.statSync(path.join(srcDir, f)).mtimeMs)
+    );
+    if (minClassMtime === 0 || maxSrcMtime > minClassMtime) {
+      execFileSync(process.execPath, [path.join(rootDir, 'java-engine', 'build.js')], { cwd: rootDir, stdio: 'pipe' });
+    }
+    const javaBin = JavaDetector.findJavaExecutable() || 'java';
+    const out = execFileSync(javaBin, ['-cp', binDir, 'AvatarHeadlessLauncher', '--selftest'], { cwd: rootDir, encoding: 'utf8' });
+    assert.match(out, /SELFTEST_OK/);
   });
 
   it('BillingUseCase.scheduleNextPendingSweep schedules 0 timers when idle and arms 1 timer when PENDING exists', async () => {

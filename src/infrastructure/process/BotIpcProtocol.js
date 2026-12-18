@@ -120,6 +120,22 @@ class BotIpcProtocol {
       return result;
     }
 
+    // 1.5. Hidden Login Attempt Packet (keeps proxy login watchdog & health checks active on silent retries)
+    if (line.includes('[LOGIN_ATTEMPT]:')) {
+      result.handledSpecialPacket = true;
+      if (hasProxy) {
+        result.loginWatchdogAction = 'reset';
+        try {
+          const jsonPart = line.substring(line.indexOf('[LOGIN_ATTEMPT]:') + 16).trim();
+          const parsed = JSON.parse(jsonPart);
+          if (parsed && parsed.retry) {
+            result.shouldCheckProxyHealth = true;
+          }
+        } catch (e) { }
+      }
+      return result;
+    }
+
     // 2. Auto Status Packet
     if (line.includes('[AUTO_STATUS]:')) {
       result.handledSpecialPacket = true;
@@ -306,8 +322,11 @@ class BotIpcProtocol {
       }
     }
 
-    // Watchdog clearance on success
-    if (currentStats.coins > 0 || line.includes('Đang Treo Online') || line.includes('BẮT ĐẦU CHẠY')) {
+    // Watchdog clearance on success or temporary OnGame/PIN lock wait
+    if (line.includes('[TẠM KHÓA]')) {
+      type = 'warn';
+      result.loginWatchdogAction = 'clear';
+    } else if (currentStats.coins > 0 || line.includes('Đang Treo Online') || line.includes('BẮT ĐẦU CHẠY')) {
       result.loginWatchdogAction = 'clear';
     } else if (line.includes('⚠️') || line.includes('CẢNH BÁO') || line.includes('MẤT KẾT NỐI')) {
       type = 'warn';
