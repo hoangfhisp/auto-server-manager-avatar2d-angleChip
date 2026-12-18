@@ -1711,7 +1711,7 @@ public class AvatarModAdapter {
                                         stats.coins = moneyArr[0];
                                         if (stats.coins > 0) {
                                             rawCoins = stats.coins;
-                                            if (inWorldNow) {
+                                            if (inWorldNow && !hasValidEarnedBaseline) {
                                                 lastKnownCoins = rawCoins;
                                                 if (sessionBaselineCoins < 0) {
                                                     sessionBaselineCoins = rawCoins;
@@ -1857,29 +1857,23 @@ public class AvatarModAdapter {
             }
 
             // 3.2.1 Bảo vệ & tự động khắc phục lỗi nhảy số Xu Up hai chiều (âm -lastKnownCoins hoặc dương +lastKnownCoins)
-            // Đọc snapshot ổn định (eh.do[0] == bX.do) trước khi đối chiếu để tránh ghi đè nhầm khi bX đang xử lý giao dịch
+            // Đọc seqlock snapshot ổn định (t1==t2, c1==c2, e1==e2, trackerPrev==c1) trước khi đối chiếu
             if (inWorldNow && rawCoins > 0) {
                 int snapCoins = 0;
                 int snapEarned = stats.earnedCoins;
+                int snapTracker = -1;
                 boolean snapshotSettled = false;
                 for (int attempt = 0; attempt < 3; attempt++) {
+                    int t1 = readTaskControllerPrevCoins(cl, schema);
                     int c1 = readRawPlayerCoins(cl, schema);
-                    int e1 = stats.earnedCoins;
-                    try {
-                        if (schema.earnedCoinsField != null && !schema.earnedCoinsField.isEmpty()) {
-                            Field ef = aQCls.getDeclaredField(schema.earnedCoinsField);
-                            ef.setAccessible(true);
-                            if (ef.getType().equals(int.class)) {
-                                e1 = ef.getInt(null);
-                            }
-                        }
-                    } catch (Throwable ignored) {
-                    }
+                    int e1 = readEarnedCoinsStatic(aQCls, schema, stats.earnedCoins);
+                    int e2 = readEarnedCoinsStatic(aQCls, schema, stats.earnedCoins);
                     int c2 = readRawPlayerCoins(cl, schema);
-                    int trackerPrev = readTaskControllerPrevCoins(cl, schema);
-                    if (c1 > 0 && c1 == c2 && (trackerPrev == -1 || trackerPrev == c1)) {
+                    int t2 = readTaskControllerPrevCoins(cl, schema);
+                    if (c1 > 0 && c1 == c2 && e1 == e2 && t1 == t2 && (t1 == -1 || t1 == c1)) {
                         snapCoins = c1;
                         snapEarned = e1;
+                        snapTracker = t1;
                         snapshotSettled = true;
                         break;
                     }
@@ -1910,23 +1904,38 @@ public class AvatarModAdapter {
                         hasValidEarnedBaseline = true;
                     } else {
                         int reconciled = reconcileEarnedCoins(prevKnownCoins, snapCoins, lastValidEarnedCoins, snapEarned);
-                        if (reconciled != snapEarned && readRawPlayerCoins(cl, schema) == snapCoins) {
-                            stats.earnedCoins = reconciled;
+                        boolean advanceBaseline = true;
+                        if (reconciled != snapEarned) {
                             try {
-                                if (schema.earnedCoinsField != null && !schema.earnedCoinsField.isEmpty()) {
-                                    setStaticField(aQCls, schema.earnedCoinsField, int.class, reconciled);
+                                Thread.sleep(15L);
+                            } catch (InterruptedException ignored) {
+                            }
+                            int tConfirm = readTaskControllerPrevCoins(cl, schema);
+                            int cConfirm = readRawPlayerCoins(cl, schema);
+                            int eConfirm = readEarnedCoinsStatic(aQCls, schema, snapEarned);
+                            if (cConfirm == snapCoins && eConfirm == snapEarned && tConfirm == snapTracker) {
+                                stats.earnedCoins = reconciled;
+                                try {
+                                    if (schema.earnedCoinsField != null && !schema.earnedCoinsField.isEmpty()) {
+                                        setStaticField(aQCls, schema.earnedCoinsField, int.class, reconciled);
+                                    }
+                                    syncTaskControllerPrevCoins(cl, schema, snapCoins);
+                                    if (schema.upThueSaveRmsClass != null && !schema.upThueSaveRmsClass.isEmpty()) {
+                                        Class<?> saveCls = cl.loadClass(schema.upThueSaveRmsClass);
+                                        Method saveCoinM = saveCls.getMethod("try");
+                                        saveCoinM.invoke(null);
+                                    }
+                                } catch (Throwable ignored) {
                                 }
-                                syncTaskControllerPrevCoins(cl, schema, snapCoins);
-                                if (schema.upThueSaveRmsClass != null && !schema.upThueSaveRmsClass.isEmpty()) {
-                                    Class<?> saveCls = cl.loadClass(schema.upThueSaveRmsClass);
-                                    Method saveCoinM = saveCls.getMethod("try");
-                                    saveCoinM.invoke(null);
-                                }
-                            } catch (Throwable ignored) {
+                            } else {
+                                advanceBaseline = false;
+                                stats.earnedCoins = lastValidEarnedCoins;
                             }
                         }
-                        lastValidEarnedCoins = stats.earnedCoins;
-                        lastKnownCoins = snapCoins;
+                        if (advanceBaseline) {
+                            lastValidEarnedCoins = stats.earnedCoins;
+                            lastKnownCoins = snapCoins;
+                        }
                     }
                 } else if (hasValidEarnedBaseline) {
                     stats.earnedCoins = lastValidEarnedCoins;
@@ -3770,6 +3779,21 @@ public class AvatarModAdapter {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    private static int readEarnedCoinsStatic(Class<?> aQCls, ModSchema schema, int fallback) {
+        if (aQCls == null || schema == null || schema.earnedCoinsField == null || schema.earnedCoinsField.isEmpty()) {
+            return fallback;
+        }
+        try {
+            Field ef = aQCls.getDeclaredField(schema.earnedCoinsField);
+            ef.setAccessible(true);
+            if (ef.getType().equals(int.class)) {
+                return ef.getInt(null);
+            }
+        } catch (Throwable ignored) {
+        }
+        return fallback;
     }
 
     public static int reconcileEarnedCoins(long prevKnownCoins, long currentCoins, int lastValidEarned, int currentEarned) {

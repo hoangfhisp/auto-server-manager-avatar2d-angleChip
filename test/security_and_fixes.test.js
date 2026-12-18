@@ -275,8 +275,19 @@ describe('Security Hardening & Bug Fixes', () => {
     assert.equal(parsedLogout.accountStatusUpdate?.state, 'disconnected');
 
     const rootDir = path.resolve(__dirname, '..');
+    const srcDir = path.join(rootDir, 'java-engine', 'src');
     const binDir = path.join(rootDir, 'java-engine', 'bin');
-    if (!fs.existsSync(path.join(binDir, 'AvatarHeadlessLauncher.class'))) {
+    const launcherClass = path.join(binDir, 'AvatarHeadlessLauncher.class');
+    const adapterClass = path.join(binDir, 'AvatarModAdapter.class');
+    const minClassMtime = (fs.existsSync(launcherClass) && fs.existsSync(adapterClass))
+      ? Math.min(fs.statSync(launcherClass).mtimeMs, fs.statSync(adapterClass).mtimeMs)
+      : 0;
+    const maxSrcMtime = Math.max(
+      ...fs.readdirSync(srcDir)
+        .filter((f) => f.endsWith('.java'))
+        .map((f) => fs.statSync(path.join(srcDir, f)).mtimeMs)
+    );
+    if (minClassMtime === 0 || maxSrcMtime > minClassMtime) {
       execFileSync(process.execPath, [path.join(rootDir, 'java-engine', 'build.js')], { cwd: rootDir, stdio: 'pipe' });
     }
     const javaBin = JavaDetector.findJavaExecutable() || 'java';
