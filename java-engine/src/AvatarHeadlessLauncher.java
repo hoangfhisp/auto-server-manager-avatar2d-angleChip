@@ -240,6 +240,84 @@ public class AvatarHeadlessLauncher {
         return "🏆 [HOÀN THÀNH MỤC TIÊU]";
     }
 
+    private static final long TEMP_LOCK_BUFFER_MS = 5L * 60_000L;
+
+    private static class TempLockWaitInfo {
+        final long waitMs;
+        final String unlockLabel;
+        final String reloginLabel;
+
+        TempLockWaitInfo(long waitMs, String unlockLabel, String reloginLabel) {
+            this.waitMs = waitMs;
+            this.unlockLabel = unlockLabel;
+            this.reloginLabel = reloginLabel;
+        }
+    }
+
+    private static TempLockWaitInfo parseTempLockReloginDelay(String dialogText) {
+        if (dialogText != null) {
+            try {
+                java.util.regex.Matcher m = java.util.regex.Pattern
+                        .compile("(\\d{1,2}):(\\d{2})\\s*[-–]\\s*(\\d{1,2})/(\\d{1,2})/(\\d{4})")
+                        .matcher(dialogText);
+                if (m.find()) {
+                    int hour = Integer.parseInt(m.group(1));
+                    int minute = Integer.parseInt(m.group(2));
+                    int day = Integer.parseInt(m.group(3));
+                    int month = Integer.parseInt(m.group(4));
+                    int year = Integer.parseInt(m.group(5));
+                    java.util.TimeZone tz = java.util.TimeZone.getTimeZone("GMT+7");
+                    java.util.Calendar cal = java.util.Calendar.getInstance(tz);
+                    cal.set(year, month - 1, day, hour, minute, 0);
+                    cal.set(java.util.Calendar.MILLISECOND, 0);
+                    long unlockMs = cal.getTimeInMillis();
+                    long now = System.currentTimeMillis();
+                    if (unlockMs > now && (unlockMs - now) <= 24L * 3600_000L) {
+                        long waitMs = (unlockMs - now) + TEMP_LOCK_BUFFER_MS;
+                        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("HH:mm");
+                        fmt.setTimeZone(tz);
+                        String unlockLabel = fmt.format(new java.util.Date(unlockMs));
+                        String reloginLabel = fmt.format(new java.util.Date(unlockMs + TEMP_LOCK_BUFFER_MS));
+                        return new TempLockWaitInfo(waitMs, unlockLabel, reloginLabel);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return new TempLockWaitInfo(TEMP_LOCK_BUFFER_MS, null, null);
+    }
+
+    private static boolean isTemporaryLockDialog(String lower) {
+        if (lower == null)
+            return false;
+        return lower.contains("khóa ongame") || lower.contains("khoá ongame")
+                || lower.contains("nhập mã pin sai") || lower.contains("mã pin sai")
+                || lower.contains("thời gian khóa dự kiến") || lower.contains("thời gian khoá dự kiến")
+                || lower.contains("tạm khóa") || lower.contains("tạm khoá");
+    }
+
+    private static boolean isNoisyInfoPopup(String lower) {
+        if (lower == null)
+            return false;
+        if (lower.contains("mã pin chính xác") || lower.contains("tải phiên bản mới")
+                || lower.contains("khu vực đã đầy") || lower.contains("đối thủ chưa sẵn sàng")) {
+            return true;
+        }
+        if (lower.contains("lượt giải captcha")) {
+            try {
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)\\s*/\\s*\\d+").matcher(lower);
+                if (m.find()) {
+                    int remaining = Integer.parseInt(m.group(1));
+                    if (remaining > 20) {
+                        return true;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
     private static String formatGoalMessage(AvatarModAdapter.PlayerStats s) {
         if (s == null)
             return "Đã hoàn thành mục tiêu up theo cài đặt!";
@@ -475,6 +553,8 @@ public class AvatarHeadlessLauncher {
                     // Tracker tách riêng Farm & Fish)
                     String lastReportedPopupText = null;
                     String lastHandledEventPopupText = null;
+                    int consecutiveReconnectAttempts = 0;
+                    String lastReconnectReason = "";
 
                     // 1. Tiến độ sự kiện Câu Cá (Fish): hạn mức và số lượng riêng biệt
                     final java.util.Map<String, Integer> lastReportedFishCounts = new java.util.LinkedHashMap<String, Integer>();
@@ -592,9 +672,15 @@ public class AvatarHeadlessLauncher {
                                         .parseEventText(candidateDialog);
                                 if (ev == null && !candidateDialog.equals(lastReportedPopupText)) {
                                     String lowerDlg = candidateDialog.toLowerCase();
-                                    // Bỏ qua các popup loading/chờ nội bộ không cần spam log
+                                    // Bỏ qua các popup loading/chờ nội bộ và popup thông tin lặp không cần spam log
+                                    boolean isRepeatedOfflinePopup = !isCurrentlyOnline && consecutiveReconnectAttempts >= 1
+                                            && (lowerDlg.contains("bảo trì") || lowerDlg.contains("kết nối thất bại")
+                                                    || lowerDlg.contains("mất kết nối"))
+                                            && candidateDialog.equals(lastReconnectReason);
                                     if (!lowerDlg.contains("đang lấy dữ liệu") && !lowerDlg.contains("xin chờ")
                                             && !lowerDlg.contains("chờ xíu")
+                                            && !isNoisyInfoPopup(lowerDlg)
+                                            && !isRepeatedOfflinePopup
                                             && !(lowerDlg.contains("đang đăng nhập") && !lowerDlg.contains("tài khoản đang đăng nhập"))) {
                                         lastReportedPopupText = candidateDialog;
                                         System.out.println("💬 [POPUP GAME]: " + candidateDialog);
@@ -660,9 +746,41 @@ public class AvatarHeadlessLauncher {
                                 return;
                             }
 
+                            // 0.5. Kiểm tra khóa tạm OnGame / nhập sai mã PIN -> Đăng xuất, chờ hết giờ khóa + 5 phút (hoặc 5 phút) rồi vào lại
+                            if (isTemporaryLockDialog(lower)) {
+                                isCurrentlyOnline = false;
+                                isCurrentlyOnlineHolder[0] = false;
+                                playerNullSince = 0;
+                                lastReportedPopupText = null;
+                                AvatarModAdapter.pauseTaskControllerCoinTracker();
+                                AvatarModAdapter.stopModAuto();
+                                AvatarModAdapter.resetKeepAliveState();
+                                AvatarModAdapter.cancelModAutoReconnect();
+                                AvatarModAdapter.dismissCurrentDialogOnly();
+                                AvatarModAdapter.forceResetNetworkSocket();
+                                TempLockWaitInfo lockWait = parseTempLockReloginDelay(currentDialog);
+                                String statusMsg = (lockWait.reloginLabel != null)
+                                        ? ("Tạm khóa OnGame/PIN đến " + lockWait.unlockLabel + " — đã đăng xuất, tự vào lại lúc " + lockWait.reloginLabel + "...")
+                                        : "Tạm khóa OnGame/PIN — đã đăng xuất, tự vào lại sau 5 phút...";
+                                String logLine = (lockWait.reloginLabel != null)
+                                        ? ("⚠️ [TẠM KHÓA]: " + currentDialog + " -> Đã đăng xuất, tự động vào lại lúc " + lockWait.reloginLabel + " (sau giờ mở khóa 5 phút)...")
+                                        : ("⚠️ [TẠM KHÓA]: " + currentDialog + " -> Đã đăng xuất, tự động vào lại sau 5 phút...");
+                                System.out.println("[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\""
+                                        + statusMsg.replace("\"", "'") + "\",\"isError\":false,\"isMaintenance\":false}");
+                                System.out.println(logLine);
+                                sleepWithCommandPoll(lockWait.waitMs, stdinLineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
+                                consecutiveReconnectAttempts = 0;
+                                lastReconnectReason = "";
+                                lastLoginAttemptTime = System.currentTimeMillis();
+                                AvatarModAdapter.login(customUser, customPass, finalServerId, finalServerName, false);
+                                continue;
+                            }
+
                             // 1. Kiểm tra lỗi xác thực tài khoản (Sai pass, tài khoản không đúng)
-                            if (lower.contains("sai") || lower.contains("mật khẩu") || lower.contains("không đúng") ||
-                                    lower.contains("không tồn tại") || lower.contains("không chính xác")) {
+                            if (lower.contains("sai mật khẩu") || lower.contains("sai tài khoản")
+                                    || lower.contains("tài khoản hoặc mật khẩu")
+                                    || (lower.contains("mật khẩu") && (lower.contains("sai") || lower.contains("không đúng")))
+                                    || lower.contains("tài khoản không tồn tại") || lower.contains("không chính xác")) {
                                 isCurrentlyOnline = false;
                                 isCurrentlyOnlineHolder[0] = false;
                                 System.err.println("❌ [LỖI XÁC THỰC TỪ SERVER]: " + currentDialog);
@@ -747,13 +865,18 @@ public class AvatarHeadlessLauncher {
                                         System.out.println("🔍 [NET_DEBUG] (on_error_popup): " + AvatarModAdapter.getNetworkDebugInfo());
                                     }
                                     AvatarModAdapter.dismissCurrentDialogOnly();
-                                    System.out.println(
-                                            "⏳ [CHỜ KẾT NỐI LẠI]: Đang tạm dừng 20 giây trước khi tự động đăng nhập lại...");
+                                    consecutiveReconnectAttempts++;
+                                    String shortReason = currentDialog;
+                                    boolean reasonChanged = !shortReason.equals(lastReconnectReason);
+                                    lastReconnectReason = shortReason;
+                                    if (consecutiveReconnectAttempts == 1) {
+                                        System.out.println("⚠️ [MẤT KẾT NỐI]: " + shortReason + " -> Tự động kết nối lại sau 20 giây...");
+                                    } else if (reasonChanged || (consecutiveReconnectAttempts % 5 == 0)) {
+                                        System.out.println("⏳ [ĐANG THỬ KẾT NỐI LẠI]: Lần thử thứ " + consecutiveReconnectAttempts + " (" + shortReason + ")...");
+                                    }
                                     sleepWithCommandPoll(20000L, stdinLineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
                                     lastLoginAttemptTime = System.currentTimeMillis();
-                                    System.out.println(
-                                            "🔄 [TỰ ĐỘNG ĐĂNG NHẬP LẠI]: Hết thời gian chờ, bắt đầu kết nối lại máy chủ...");
-                                    AvatarModAdapter.login(customUser, customPass, finalServerId, finalServerName);
+                                    AvatarModAdapter.login(customUser, customPass, finalServerId, finalServerName, consecutiveReconnectAttempts > 1);
                                     continue;
                                 }
                                 // Popup thông thường hoặc popup cũ còn sót khi đã vào map thành công -> Tự đóng để tiếp tục
@@ -763,8 +886,6 @@ public class AvatarHeadlessLauncher {
                                 if (lower.contains("chào mừng") || lower.contains("thông báo")
                                         || lower.contains("phiên bản") || lower.contains("hướng dẫn")
                                         || lower.contains("cập nhật")) {
-                                    System.out.println(
-                                            "💬 [THÔNG BÁO KHỞI ĐỘNG]: Tự đóng popup thông tin: " + currentDialog);
                                     AvatarModAdapter.dismissCurrentDialog();
                                     continue;
                                 }
@@ -812,13 +933,18 @@ public class AvatarHeadlessLauncher {
                                     AvatarModAdapter.dismissCurrentDialogOnly();
                                     AvatarModAdapter.cancelModAutoReconnect();
                                     AvatarModAdapter.forceResetNetworkSocket();
-                                    System.out.println(
-                                            "⏳ [CHỜ KẾT NỐI LẠI]: Đang tạm dừng 20 giây trước khi tự động đăng nhập lại...");
+                                    consecutiveReconnectAttempts++;
+                                    String shortReason = currentDialog;
+                                    boolean reasonChanged = !shortReason.equals(lastReconnectReason);
+                                    lastReconnectReason = shortReason;
+                                    if (consecutiveReconnectAttempts == 1) {
+                                        System.out.println("⚠️ [MẤT KẾT NỐI]: " + shortReason + " -> Tự động kết nối lại sau 20 giây...");
+                                    } else if (reasonChanged || (consecutiveReconnectAttempts % 5 == 0)) {
+                                        System.out.println("⏳ [ĐANG THỬ KẾT NỐI LẠI]: Lần thử thứ " + consecutiveReconnectAttempts + " (" + shortReason + ")...");
+                                    }
                                     sleepWithCommandPoll(20000L, stdinLineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
                                     lastLoginAttemptTime = System.currentTimeMillis();
-                                    System.out.println(
-                                            "🔄 [TỰ ĐỘNG ĐĂNG NHẬP LẠI]: Hết thời gian chờ, bắt đầu kết nối lại máy chủ...");
-                                    AvatarModAdapter.login(customUser, customPass, finalServerId, finalServerName);
+                                    AvatarModAdapter.login(customUser, customPass, finalServerId, finalServerName, consecutiveReconnectAttempts > 1);
                                     continue;
                                 }
                                 // Popup thông tin khác (vd: lượt giải captcha còn lại, mã PIN chính xác...) -> Tự đóng, không ngắt socket
@@ -852,20 +978,20 @@ public class AvatarHeadlessLauncher {
                                 AvatarModAdapter.resetKeepAliveState();
                                 AvatarModAdapter.cancelModAutoReconnect();
                                 System.out.println(
-                                        "⚠️ [ĐÓNG SOCKET / MẤT KẾT NỐI]: Socket đã đóng hoặc mất kết nối máy chủ!");
-                                if (System.getProperty("avatar.debug") != null) {
-                                    System.out.println("🔍 [NET_DEBUG] (on_socket_closed): " + AvatarModAdapter.getNetworkDebugInfo());
-                                }
-                                System.out.println(
                                         "[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\"Mất kết nối / Đóng socket, đang đăng nhập lại sau 20s...\"}");
                                 AvatarModAdapter.dismissCurrentDialogOnly();
-                                System.out.println(
-                                        "⏳ [CHỜ KẾT NỐI LẠI]: Đang tạm dừng 20 giây trước khi tự động đăng nhập lại...");
+                                consecutiveReconnectAttempts++;
+                                String shortReason = "Đóng socket / mất kết nối";
+                                boolean reasonChanged = !shortReason.equals(lastReconnectReason);
+                                lastReconnectReason = shortReason;
+                                if (consecutiveReconnectAttempts == 1) {
+                                    System.out.println("⚠️ [MẤT KẾT NỐI]: " + shortReason + " -> Tự động kết nối lại sau 20 giây...");
+                                } else if (reasonChanged || (consecutiveReconnectAttempts % 5 == 0)) {
+                                    System.out.println("⏳ [ĐANG THỬ KẾT NỐI LẠI]: Lần thử thứ " + consecutiveReconnectAttempts + " (" + shortReason + ")...");
+                                }
                                 sleepWithCommandPoll(20000L, stdinLineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
                                 lastLoginAttemptTime = System.currentTimeMillis();
-                                System.out.println(
-                                        "🔄 [TỰ ĐỘNG ĐĂNG NHẬP LẠI]: Hết thời gian chờ, bắt đầu kết nối lại máy chủ...");
-                                AvatarModAdapter.login(customUser, customPass, finalServerId, finalServerName);
+                                AvatarModAdapter.login(customUser, customPass, finalServerId, finalServerName, consecutiveReconnectAttempts > 1);
                                 continue;
                             } else if (!inWorld) {
                                 // Socket vẫn mở nhưng nhân vật chưa ở trong map (có thể đang chuyển map/khu)
@@ -880,18 +1006,19 @@ public class AvatarHeadlessLauncher {
                                     lastReportedPopupText = null;
                                     AvatarModAdapter.resetKeepAliveState();
                                     AvatarModAdapter.cancelModAutoReconnect();
-                                    System.out.println(
-                                            "⚠️ [ĐĂNG XUẤT KHỎI NHÂN VẬT]: Nhân vật đã rời khỏi game quá 5s!");
-                                    System.out.println(
-                                            "[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\"Bị đăng xuất khỏi nhân vật, đang đăng nhập lại sau 20s...\"}");
                                     AvatarModAdapter.dismissCurrentDialogOnly();
-                                    System.out.println(
-                                            "⏳ [CHỜ KẾT NỐI LẠI]: Đang tạm dừng 20 giây trước khi tự động đăng nhập lại...");
+                                    consecutiveReconnectAttempts++;
+                                    String shortReason = "Đăng xuất khỏi nhân vật";
+                                    boolean reasonChanged = !shortReason.equals(lastReconnectReason);
+                                    lastReconnectReason = shortReason;
+                                    if (consecutiveReconnectAttempts == 1) {
+                                        System.out.println("⚠️ [MẤT KẾT NỐI]: " + shortReason + " -> Tự động kết nối lại sau 20 giây...");
+                                    } else if (reasonChanged || (consecutiveReconnectAttempts % 5 == 0)) {
+                                        System.out.println("⏳ [ĐANG THỬ KẾT NỐI LẠI]: Lần thử thứ " + consecutiveReconnectAttempts + " (" + shortReason + ")...");
+                                    }
                                     sleepWithCommandPoll(20000L, stdinLineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
                                     lastLoginAttemptTime = System.currentTimeMillis();
-                                    System.out.println(
-                                            "🔄 [TỰ ĐỘNG ĐĂNG NHẬP LẠI]: Hết thời gian chờ, bắt đầu kết nối lại máy chủ...");
-                                    AvatarModAdapter.login(customUser, customPass, finalServerId, finalServerName);
+                                    AvatarModAdapter.login(customUser, customPass, finalServerId, finalServerName, consecutiveReconnectAttempts > 1);
                                     continue;
                                 }
                             } else {
@@ -913,20 +1040,19 @@ public class AvatarHeadlessLauncher {
                             lastReportedPopupText = null;
                             AvatarModAdapter.resetKeepAliveState();
                             AvatarModAdapter.cancelModAutoReconnect();
-                            System.out.println("⚠️ [CHƯA VÀO ĐƯỢC GAME]: Tự động kết nối lại sau 20 giây...");
-                            if (System.getProperty("avatar.debug") != null) {
-                                System.out.println("🔍 [NET_DEBUG] (on_not_in_game): " + AvatarModAdapter.getNetworkDebugInfo());
-                            }
-                            System.out.println(
-                                    "[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\"Đang kết nối lại máy chủ sau 20s...\"}");
                             AvatarModAdapter.dismissCurrentDialogOnly();
-                            System.out.println(
-                                    "⏳ [CHỜ KẾT NỐI LẠI]: Đang tạm dừng 20 giây trước khi tự động đăng nhập lại...");
+                            consecutiveReconnectAttempts++;
+                            String shortReason = "Chưa vào được game";
+                            boolean reasonChanged = !shortReason.equals(lastReconnectReason);
+                            lastReconnectReason = shortReason;
+                            if (consecutiveReconnectAttempts == 1) {
+                                System.out.println("⚠️ [MẤT KẾT NỐI]: " + shortReason + " -> Tự động kết nối lại sau 20 giây...");
+                            } else if (reasonChanged || (consecutiveReconnectAttempts % 5 == 0)) {
+                                System.out.println("⏳ [ĐANG THỬ KẾT NỐI LẠI]: Lần thử thứ " + consecutiveReconnectAttempts + " (" + shortReason + ")...");
+                            }
                             sleepWithCommandPoll(20000L, stdinLineBuf, persistentAutoHolder, isCurrentlyOnlineHolder);
                             lastLoginAttemptTime = System.currentTimeMillis();
-                            System.out.println(
-                                    "🔄 [TỰ ĐỘNG ĐĂNG NHẬP LẠI]: Hết thời gian chờ, bắt đầu kết nối lại máy chủ...");
-                            AvatarModAdapter.login(customUser, customPass, finalServerId, finalServerName);
+                            AvatarModAdapter.login(customUser, customPass, finalServerId, finalServerName, consecutiveReconnectAttempts > 1);
                             continue;
                         }
 
@@ -982,8 +1108,13 @@ public class AvatarHeadlessLauncher {
                                 isCurrentlyOnlineHolder[0] = true;
                                 lastReportedPopupText = null;
                                 AvatarModAdapter.resetKeepAliveState();
+                                String retryNote = (consecutiveReconnectAttempts > 1)
+                                        ? (" (sau " + consecutiveReconnectAttempts + " lần thử lại)")
+                                        : "";
+                                consecutiveReconnectAttempts = 0;
+                                lastReconnectReason = "";
                                 System.out.println("✅ [ĐĂNG NHẬP THÀNH CÔNG]: Tài khoản [" + customUser
-                                        + "] đã kết nối và vào game thành công!");
+                                        + "] đã kết nối và vào game thành công!" + retryNote);
                                 System.out.println(
                                         "[ACCOUNT_STATUS]: {\"state\":\"online\",\"message\":\"Đang Treo Online\",\"isError\":false,\"isMaintenance\":false}");
 
@@ -1151,14 +1282,16 @@ public class AvatarHeadlessLauncher {
                                                     + lastAutoTask.friendlyName + ")...\"}");
                                 } else if ("diamond".equalsIgnoreCase(curAutoTask.autoType)) {
                                     if ("farm".equalsIgnoreCase(lastAutoTask.autoType)) {
-                                        System.out.println("💎 [HOÀN TẤT FARM]: Đã chăm sóc nông trại xong, tiếp tục "
+                                        String cropHint = AvatarModAdapter.consumeSmartCropHint();
+                                        System.out.println("💎 [HOÀN TẤT FARM]: Đã chăm sóc nông trại xong" + cropHint + ", tiếp tục "
                                                 + curAutoTask.friendlyName + "!");
                                     } else if ("sell_ore".equalsIgnoreCase(lastAutoTask.autoType)
                                             || "banda".equalsIgnoreCase(lastAutoTask.autoType)) {
                                         System.out.println("💎 [HOÀN TẤT BÁN ĐÁ]: Đã bán đá xong, tiếp tục "
                                                 + curAutoTask.friendlyName + "!");
                                     } else if ("baby".equalsIgnoreCase(lastAutoTask.autoType)) {
-                                        System.out.println("💎 [HOÀN TẤT CHĂM EM BÉ]: Đã chăm em bé xong, tiếp tục "
+                                        String cropHint = AvatarModAdapter.consumeSmartCropHint();
+                                        System.out.println("💎 [HOÀN TẤT CHĂM EM BÉ]: Đã chăm em bé xong" + cropHint + ", tiếp tục "
                                                 + curAutoTask.friendlyName + "!");
                                     } else {
                                         System.out.println(
@@ -1169,7 +1302,8 @@ public class AvatarHeadlessLauncher {
                                                     + curAutoTask.friendlyName + "...\"}");
                                 } else if ("fish".equalsIgnoreCase(curAutoTask.autoType)) {
                                     if ("farm".equalsIgnoreCase(lastAutoTask.autoType)) {
-                                        System.out.println("🎣 [HOÀN TẤT FARM]: Đã chăm sóc nông trại xong, tiếp tục "
+                                        String cropHint = AvatarModAdapter.consumeSmartCropHint();
+                                        System.out.println("🎣 [HOÀN TẤT FARM]: Đã chăm sóc nông trại xong" + cropHint + ", tiếp tục "
                                                 + curAutoTask.friendlyName + "!");
                                     } else if ("sell_ore".equalsIgnoreCase(lastAutoTask.autoType)
                                             || "banda".equalsIgnoreCase(lastAutoTask.autoType)) {

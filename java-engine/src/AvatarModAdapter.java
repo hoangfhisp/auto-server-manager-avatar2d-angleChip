@@ -467,6 +467,20 @@ public class AvatarModAdapter {
 
     private static long lastLoggedCropRemainingSec = -1L;
     private static long lastSmartFarmLogTs = 0L;
+    private static volatile long lastSmartCropRemainingMs = -1L;
+
+    public static String consumeSmartCropHint() {
+        long ms = lastSmartCropRemainingMs;
+        lastSmartCropRemainingMs = -1L;
+        if (ms > 0L) {
+            long mins = (ms + 60000L) / 60000L;
+            return " (chín sau " + mins + " phút)";
+        }
+        if (ms == 0L) {
+            return " (nông sản đã chín)";
+        }
+        return "";
+    }
     private static long lastDiagnosticLogTs = 0L;
     private static boolean wasInFarmDiamond = false;
     private static boolean wasInFarmFish = false;
@@ -686,6 +700,10 @@ public class AvatarModAdapter {
     }
 
     public static boolean login(String username, String password, int serverId, String serverName) {
+        return login(username, password, serverId, serverName, false);
+    }
+
+    public static boolean login(String username, String password, int serverId, String serverName, boolean silentLog) {
         ClassLoader cl = getClassLoader();
         if (cl == null) {
             System.err.println("⚠️ [LOGIN_DEBUG]: Game MIDlet ClassLoader chưa sẵn sàng (current=" + getCurrentMidletName() + ")");
@@ -697,8 +715,6 @@ public class AvatarModAdapter {
         if (schema == ModSchema.CHIP_MIX && !inWorldNow) {
             pauseTaskControllerCoinTracker(cl, schema);
         }
-        long prevKnownCoins = lastKnownCoins;
-        long rawCoins = 0;
         cancelModAutoReconnect();
         farmPlotDataStale = true;
         // Bảo vệ tuyệt đối: Nếu socket đang sống và nhân vật đã ở trong game, KHÔNG reset socket / không đăng nhập đè gây văng nick!
@@ -814,8 +830,10 @@ public class AvatarModAdapter {
                 }
 
                 if (!finalUser.isEmpty() && !finalPass.isEmpty()) {
-                    System.out.println("🚀 [KẾT NỐI]: Đang kết nối tới Server [" + serverName
-                            + "] & đăng nhập nick [" + finalUser + "]...");
+                    if (!silentLog) {
+                        System.out.println("🚀 [KẾT NỐI]: Đang kết nối tới Server [" + serverName
+                                + "] & đăng nhập nick [" + finalUser + "]...");
+                    }
                     boolean invokedLogin = false;
                     for (Method m : loginCls.getDeclaredMethods()) {
                         if (m.getName().equals(schema.loginMethodName) && m.getParameterCount() == 2) {
@@ -1211,7 +1229,9 @@ public class AvatarModAdapter {
                 Object bdInst = ctor.newInstance(mapId);
                 Method doMethod = bdCls.getMethod("do");
                 doMethod.invoke(bdInst);
-                System.out.println("🗺️ [CHUYỂN MAP NHANH]: Đã chuyển sang Map ID " + mapId + " (Nông trại) qua Game Mod!");
+                if (System.getProperty("avatar.debug") != null) {
+                    System.out.println("🗺️ [CHUYỂN MAP NHANH]: Đã chuyển sang Map ID " + mapId + " (Nông trại) qua Game Mod!");
+                }
                 return true;
             } catch (Throwable t) {
                 // Fallback nếu bd có vấn đề: dùng aQ.byte hoặc aQ.try
@@ -1223,7 +1243,9 @@ public class AvatarModAdapter {
                     Method tryM = aqCls.getMethod("try", int.class);
                     tryM.invoke(null, mapId);
                 }
-                System.out.println("🗺️ [CHUYỂN MAP NHANH]: Đã gọi chuyển sang Map ID " + mapId + " (Nông trại)!");
+                if (System.getProperty("avatar.debug") != null) {
+                    System.out.println("🗺️ [CHUYỂN MAP NHANH]: Đã gọi chuyển sang Map ID " + mapId + " (Nông trại)!");
+                }
                 return true;
             }
         } catch (Throwable t) {
@@ -1252,7 +1274,9 @@ public class AvatarModAdapter {
                 caseF.setBoolean(gsInst, true);
                 if (!builtinKeepAliveLogged) {
                     builtinKeepAliveLogged = true;
-                    System.out.println("📡 [GIỮ KẾT NỐI]: Đã kích hoạt Giữ kết nối tự động của Game!");
+                    if (System.getProperty("avatar.debug") != null) {
+                        System.out.println("📡 [GIỮ KẾT NỐI]: Đã kích hoạt Giữ kết nối tự động của Game!");
+                    }
                 }
                 return true;
             }
@@ -2138,13 +2162,18 @@ public class AvatarModAdapter {
                     shouldLog = false;
                 }
 
+                if (remainingCropMs >= 0L) {
+                    lastSmartCropRemainingMs = remainingCropMs;
+                }
                 if (shouldLog) {
-                    if (remainingCropMs > 0) {
-                        long mins = (remainingCropMs + 60000L) / 60000L;
-                        System.out.println("🌾 [FARM THÔNG MINH]: Cây trồng trong farm sẽ chín sau " + mins + " phút ("
-                                + remainingSec + "s). Đã tự động hẹn giờ về thu hoạch đúng giờ!");
-                    } else if (remainingCropMs == 0) {
-                        System.out.println("🌾 [FARM THÔNG MINH]: Nông sản đã chín! Đang hẹn giờ về thu hoạch ngay...");
+                    if (System.getProperty("avatar.debug") != null) {
+                        if (remainingCropMs > 0) {
+                            long mins = (remainingCropMs + 60000L) / 60000L;
+                            System.out.println("🌾 [FARM THÔNG MINH]: Cây trồng trong farm sẽ chín sau " + mins + " phút ("
+                                    + remainingSec + "s). Đã tự động hẹn giờ về thu hoạch đúng giờ!");
+                        } else if (remainingCropMs == 0) {
+                            System.out.println("🌾 [FARM THÔNG MINH]: Nông sản đã chín! Đang hẹn giờ về thu hoạch ngay...");
+                        }
                     }
                     lastLoggedCropRemainingSec = remainingSec;
                     lastSmartFarmLogTs = nowTs;
@@ -4076,12 +4105,14 @@ public class AvatarModAdapter {
                                     long nowMs = System.currentTimeMillis();
                                     long restoredTargetMs = Math.max(nowMs + 5000L, lastKnownDiamondTargetMs);
                                     setField(taskObj, schema.diamondAbsTargetMsField, restoredTargetMs, long.class);
-                                    if (lastKnownDiamondTargetMs <= nowMs) {
-                                        System.out.println("🌾 [FARM THÔNG MINH]: Đã quá giờ thu hoạch khi mất kết nối, hẹn về farm sau 5s!");
-                                    } else {
-                                        long remSec = (lastKnownDiamondTargetMs - nowMs) / 1000L;
-                                        long mins = (remSec + 59L) / 60L;
-                                        System.out.println("🌾 [FARM THÔNG MINH]: Giữ nguyên lịch thu hoạch còn " + mins + " phút (" + remSec + "s) sau khi kết nối lại!");
+                                    if (System.getProperty("avatar.debug") != null) {
+                                        if (lastKnownDiamondTargetMs <= nowMs) {
+                                            System.out.println("🌾 [FARM THÔNG MINH]: Đã quá giờ thu hoạch khi mất kết nối, hẹn về farm sau 5s!");
+                                        } else {
+                                            long remSec = (lastKnownDiamondTargetMs - nowMs) / 1000L;
+                                            long mins = (remSec + 59L) / 60L;
+                                            System.out.println("🌾 [FARM THÔNG MINH]: Giữ nguyên lịch thu hoạch còn " + mins + " phút (" + remSec + "s) sau khi kết nối lại!");
+                                        }
                                     }
                                 } else {
                                     setField(taskObj, schema.diamondAbsTargetMsField,
@@ -4196,12 +4227,14 @@ public class AvatarModAdapter {
                                         long nowMs = System.currentTimeMillis();
                                         long restoredTargetMs = Math.max(nowMs + 5000L, lastKnownFishTargetMs);
                                         setField(taskObj, schema.fishTargetMsField, restoredTargetMs, long.class);
-                                        if (lastKnownFishTargetMs <= nowMs) {
-                                            System.out.println("🌾 [FARM THÔNG MINH]: Đã quá giờ thu hoạch khi mất kết nối, hẹn về farm sau 5s!");
-                                        } else {
-                                            long remSec = (lastKnownFishTargetMs - nowMs) / 1000L;
-                                            long mins = (remSec + 59L) / 60L;
-                                            System.out.println("🌾 [FARM THÔNG MINH]: Giữ nguyên lịch thu hoạch còn " + mins + " phút (" + remSec + "s) sau khi kết nối lại!");
+                                        if (System.getProperty("avatar.debug") != null) {
+                                            if (lastKnownFishTargetMs <= nowMs) {
+                                                System.out.println("🌾 [FARM THÔNG MINH]: Đã quá giờ thu hoạch khi mất kết nối, hẹn về farm sau 5s!");
+                                            } else {
+                                                long remSec = (lastKnownFishTargetMs - nowMs) / 1000L;
+                                                long mins = (remSec + 59L) / 60L;
+                                                System.out.println("🌾 [FARM THÔNG MINH]: Giữ nguyên lịch thu hoạch còn " + mins + " phút (" + remSec + "s) sau khi kết nối lại!");
+                                            }
                                         }
                                     } else {
                                         setField(taskObj, schema.fishTargetMsField, System.currentTimeMillis() + intervalMs,

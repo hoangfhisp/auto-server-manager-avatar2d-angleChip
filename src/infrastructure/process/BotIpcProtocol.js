@@ -306,8 +306,11 @@ class BotIpcProtocol {
       }
     }
 
-    // Watchdog clearance on success
-    if (currentStats.coins > 0 || line.includes('Đang Treo Online') || line.includes('BẮT ĐẦU CHẠY')) {
+    // Watchdog clearance on success or temporary OnGame/PIN lock wait
+    if (line.includes('[TẠM KHÓA]')) {
+      type = 'warn';
+      result.loginWatchdogAction = 'clear';
+    } else if (currentStats.coins > 0 || line.includes('Đang Treo Online') || line.includes('BẮT ĐẦU CHẠY')) {
       result.loginWatchdogAction = 'clear';
     } else if (line.includes('⚠️') || line.includes('CẢNH BÁO') || line.includes('MẤT KẾT NỐI')) {
       type = 'warn';

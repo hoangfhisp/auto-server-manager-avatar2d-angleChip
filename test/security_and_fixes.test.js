@@ -253,6 +253,30 @@ describe('Security Hardening & Bug Fixes', () => {
     assert.ok(launcherSrc.includes('AvatarModAdapter.pauseTaskControllerCoinTracker();'));
   });
 
+  it('BotIpcProtocol & Java engine handle temporary OnGame/PIN lock and deduplicate reconnect/farm logs', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const BotIpcProtocol = require('../src/infrastructure/process/BotIpcProtocol');
+
+    const parsed = BotIpcProtocol.parseLine(
+      '⚠️ [TẠM KHÓA]: Bạn bị khóa ongame vì nhập mã pin sai quá nhiều lần. Thời gian khóa dự kiến 5:54 - 18/12/2026 (OK) -> Đã đăng xuất, tự động vào lại lúc 05:59...',
+      'stdout',
+      { username: 'hoangphambmt123', proxyId: 'px1' }
+    );
+    assert.equal(parsed.logType, 'warn');
+    assert.equal(parsed.loginWatchdogAction, 'clear');
+    assert.equal(parsed.accountStatusUpdate, null);
+
+    const launcherSrc = fs.readFileSync(path.resolve(__dirname, '../java-engine/src/AvatarHeadlessLauncher.java'), 'utf8');
+    const adapterSrc = fs.readFileSync(path.resolve(__dirname, '../java-engine/src/AvatarModAdapter.java'), 'utf8');
+    assert.ok(launcherSrc.includes('parseTempLockReloginDelay'));
+    assert.ok(launcherSrc.includes('isTemporaryLockDialog'));
+    assert.ok(launcherSrc.includes('consecutiveReconnectAttempts'));
+    assert.ok(!launcherSrc.includes('[TỰ ĐỘNG ĐĂNG NHẬP LẠI]'));
+    assert.ok(!launcherSrc.includes('[THÔNG BÁO KHỞI ĐỘNG]'));
+    assert.ok(adapterSrc.includes('consumeSmartCropHint'));
+  });
+
   it('BillingUseCase.scheduleNextPendingSweep schedules 0 timers when idle and arms 1 timer when PENDING exists', async () => {
     const txs = [];
     const billing = new BillingUseCase(
