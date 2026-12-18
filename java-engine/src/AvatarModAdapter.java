@@ -840,6 +840,7 @@ public class AvatarModAdapter {
                             Class<?>[] pts = m.getParameterTypes();
                             if (pts[0].equals(String.class) && pts[1].equals(String.class)) {
                                 m.setAccessible(true);
+                                System.out.println("[LOGIN_ATTEMPT]: {\"retry\":" + silentLog + "}");
                                 m.invoke(loginInstance, finalUser, finalPass);
                                 invokedLogin = true;
                                 return true;
@@ -1856,52 +1857,79 @@ public class AvatarModAdapter {
             }
 
             // 3.2.1 Bảo vệ & tự động khắc phục lỗi nhảy số Xu Up hai chiều (âm -lastKnownCoins hoặc dương +lastKnownCoins)
-            // Khi mod bX.run() cộng/trừ nhầm toàn bộ số dư tài khoản vào Xu Up lúc mất kết nối / bảo trì / chuyển map
+            // Đọc snapshot ổn định (eh.do[0] == bX.do) trước khi đối chiếu để tránh ghi đè nhầm khi bX đang xử lý giao dịch
             if (inWorldNow && rawCoins > 0) {
-                if (!hasValidEarnedBaseline) {
-                    if (stats.earnedCoins == rawCoins && rawCoins > 1000) {
-                        stats.earnedCoins = 0;
-                        try {
-                            if (schema.earnedCoinsField != null && !schema.earnedCoinsField.isEmpty()) {
-                                setStaticField(aQCls, schema.earnedCoinsField, int.class, 0);
+                int snapCoins = 0;
+                int snapEarned = stats.earnedCoins;
+                boolean snapshotSettled = false;
+                for (int attempt = 0; attempt < 3; attempt++) {
+                    int c1 = readRawPlayerCoins(cl, schema);
+                    int e1 = stats.earnedCoins;
+                    try {
+                        if (schema.earnedCoinsField != null && !schema.earnedCoinsField.isEmpty()) {
+                            Field ef = aQCls.getDeclaredField(schema.earnedCoinsField);
+                            ef.setAccessible(true);
+                            if (ef.getType().equals(int.class)) {
+                                e1 = ef.getInt(null);
                             }
-                            syncTaskControllerPrevCoins(cl, schema, (int) rawCoins);
-                            if (schema.upThueSaveRmsClass != null && !schema.upThueSaveRmsClass.isEmpty()) {
-                                Class<?> saveCls = cl.loadClass(schema.upThueSaveRmsClass);
-                                Method saveCoinM = saveCls.getMethod("try");
-                                saveCoinM.invoke(null);
-                            }
-                        } catch (Throwable ignored) {
                         }
+                    } catch (Throwable ignored) {
                     }
-                    lastValidEarnedCoins = stats.earnedCoins;
-                    hasValidEarnedBaseline = true;
-                } else {
-                    long expectedCoinDelta = (prevKnownCoins > 0) ? (rawCoins - prevKnownCoins) : 0L;
-                    long expectedEarned = (long) lastValidEarnedCoins + expectedCoinDelta;
-                    long discrepancy = (long) stats.earnedCoins - expectedEarned;
-                    long refBalance = Math.max(prevKnownCoins, rawCoins);
-                    long absDiff = Math.abs(discrepancy);
-                    boolean isBalanceGlitch = refBalance > 10000L
-                            && absDiff >= Math.max(10000L, (long) (refBalance * 0.5))
-                            && Math.abs(absDiff - refBalance) <= Math.max(500000L, (long) (refBalance * 0.2));
-                    if (isBalanceGlitch) {
-                        int correctedEarned = (int) expectedEarned;
-                        stats.earnedCoins = correctedEarned;
-                        try {
-                            if (schema.earnedCoinsField != null && !schema.earnedCoinsField.isEmpty()) {
-                                setStaticField(aQCls, schema.earnedCoinsField, int.class, correctedEarned);
+                    int c2 = readRawPlayerCoins(cl, schema);
+                    int trackerPrev = readTaskControllerPrevCoins(cl, schema);
+                    if (c1 > 0 && c1 == c2 && (trackerPrev == -1 || trackerPrev == c1)) {
+                        snapCoins = c1;
+                        snapEarned = e1;
+                        snapshotSettled = true;
+                        break;
+                    }
+                    Thread.yield();
+                }
+
+                if (snapshotSettled) {
+                    stats.coins = snapCoins;
+                    stats.earnedCoins = snapEarned;
+                    if (!hasValidEarnedBaseline) {
+                        if (snapEarned == snapCoins && snapCoins > 1000) {
+                            stats.earnedCoins = 0;
+                            try {
+                                if (schema.earnedCoinsField != null && !schema.earnedCoinsField.isEmpty()) {
+                                    setStaticField(aQCls, schema.earnedCoinsField, int.class, 0);
+                                }
+                                syncTaskControllerPrevCoins(cl, schema, snapCoins);
+                                if (schema.upThueSaveRmsClass != null && !schema.upThueSaveRmsClass.isEmpty()) {
+                                    Class<?> saveCls = cl.loadClass(schema.upThueSaveRmsClass);
+                                    Method saveCoinM = saveCls.getMethod("try");
+                                    saveCoinM.invoke(null);
+                                }
+                            } catch (Throwable ignored) {
                             }
-                            syncTaskControllerPrevCoins(cl, schema, (int) rawCoins);
-                            if (schema.upThueSaveRmsClass != null && !schema.upThueSaveRmsClass.isEmpty()) {
-                                Class<?> saveCls = cl.loadClass(schema.upThueSaveRmsClass);
-                                Method saveCoinM = saveCls.getMethod("try");
-                                saveCoinM.invoke(null);
-                            }
-                        } catch (Throwable ignored) {
                         }
+                        lastValidEarnedCoins = stats.earnedCoins;
+                        lastKnownCoins = snapCoins;
+                        hasValidEarnedBaseline = true;
+                    } else {
+                        int reconciled = reconcileEarnedCoins(prevKnownCoins, snapCoins, lastValidEarnedCoins, snapEarned);
+                        if (reconciled != snapEarned && readRawPlayerCoins(cl, schema) == snapCoins) {
+                            stats.earnedCoins = reconciled;
+                            try {
+                                if (schema.earnedCoinsField != null && !schema.earnedCoinsField.isEmpty()) {
+                                    setStaticField(aQCls, schema.earnedCoinsField, int.class, reconciled);
+                                }
+                                syncTaskControllerPrevCoins(cl, schema, snapCoins);
+                                if (schema.upThueSaveRmsClass != null && !schema.upThueSaveRmsClass.isEmpty()) {
+                                    Class<?> saveCls = cl.loadClass(schema.upThueSaveRmsClass);
+                                    Method saveCoinM = saveCls.getMethod("try");
+                                    saveCoinM.invoke(null);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        lastValidEarnedCoins = stats.earnedCoins;
+                        lastKnownCoins = snapCoins;
                     }
-                    lastValidEarnedCoins = stats.earnedCoins;
+                } else if (hasValidEarnedBaseline) {
+                    stats.earnedCoins = lastValidEarnedCoins;
                 }
             } else if (hasValidEarnedBaseline) {
                 stats.earnedCoins = lastValidEarnedCoins;
@@ -3742,6 +3770,46 @@ public class AvatarModAdapter {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    public static int reconcileEarnedCoins(long prevKnownCoins, long currentCoins, int lastValidEarned, int currentEarned) {
+        long expectedCoinDelta = (prevKnownCoins > 0) ? (currentCoins - prevKnownCoins) : 0L;
+        long expectedEarned = (long) lastValidEarned + expectedCoinDelta;
+        long discrepancy = (long) currentEarned - expectedEarned;
+        long refBalance = Math.max(prevKnownCoins, currentCoins);
+        long absDiff = Math.abs(discrepancy);
+        boolean isBalanceGlitch = refBalance > 10000L
+                && absDiff >= Math.max(10000L, (long) (refBalance * 0.5))
+                && Math.abs(absDiff - refBalance) <= Math.max(500000L, (long) (refBalance * 0.2));
+        return isBalanceGlitch ? (int) expectedEarned : currentEarned;
+    }
+
+    private static int readTaskControllerPrevCoins(ClassLoader cl, ModSchema schema) {
+        if (cl == null || schema == null || schema.taskControllerClassName == null)
+            return -1;
+        if (schema != ModSchema.CHIP_MIX && !"Bản ChipMix Full (build13)".equals(schema.name)) {
+            return -1;
+        }
+        try {
+            Class<?> taskCtrlCls = cl.loadClass(schema.taskControllerClassName);
+            Object ctrlInst = null;
+            Field prevCoinsF = null;
+            for (Field f : taskCtrlCls.getDeclaredFields()) {
+                int mods = f.getModifiers();
+                if (java.lang.reflect.Modifier.isStatic(mods) && f.getType().equals(taskCtrlCls)) {
+                    f.setAccessible(true);
+                    ctrlInst = f.get(null);
+                } else if (!java.lang.reflect.Modifier.isStatic(mods) && f.getName().equals("do") && f.getType().equals(int.class)) {
+                    f.setAccessible(true);
+                    prevCoinsF = f;
+                }
+            }
+            if (ctrlInst != null && prevCoinsF != null) {
+                return prevCoinsF.getInt(ctrlInst);
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1;
     }
 
     private static void syncTaskControllerPrevCoins(ClassLoader cl, ModSchema schema, int coins) {

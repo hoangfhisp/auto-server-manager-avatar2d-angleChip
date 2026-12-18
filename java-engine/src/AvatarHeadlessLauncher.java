@@ -254,7 +254,7 @@ public class AvatarHeadlessLauncher {
         }
     }
 
-    private static TempLockWaitInfo parseTempLockReloginDelay(String dialogText) {
+    public static long parseTempLockReloginDelayMs(String dialogText, long nowMs) {
         if (dialogText != null) {
             try {
                 java.util.regex.Matcher m = java.util.regex.Pattern
@@ -271,18 +271,27 @@ public class AvatarHeadlessLauncher {
                     cal.set(year, month - 1, day, hour, minute, 0);
                     cal.set(java.util.Calendar.MILLISECOND, 0);
                     long unlockMs = cal.getTimeInMillis();
-                    long now = System.currentTimeMillis();
-                    if (unlockMs > now && (unlockMs - now) <= 24L * 3600_000L) {
-                        long waitMs = (unlockMs - now) + TEMP_LOCK_BUFFER_MS;
-                        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("HH:mm");
-                        fmt.setTimeZone(tz);
-                        String unlockLabel = fmt.format(new java.util.Date(unlockMs));
-                        String reloginLabel = fmt.format(new java.util.Date(unlockMs + TEMP_LOCK_BUFFER_MS));
-                        return new TempLockWaitInfo(waitMs, unlockLabel, reloginLabel);
+                    if (unlockMs > nowMs && (unlockMs - nowMs) <= 24L * 3600_000L) {
+                        return (unlockMs - nowMs) + TEMP_LOCK_BUFFER_MS;
                     }
                 }
             } catch (Throwable ignored) {
             }
+        }
+        return TEMP_LOCK_BUFFER_MS;
+    }
+
+    private static TempLockWaitInfo parseTempLockReloginDelay(String dialogText) {
+        long now = System.currentTimeMillis();
+        long waitMs = parseTempLockReloginDelayMs(dialogText, now);
+        if (waitMs > TEMP_LOCK_BUFFER_MS) {
+            java.util.TimeZone tz = java.util.TimeZone.getTimeZone("GMT+7");
+            java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("HH:mm");
+            fmt.setTimeZone(tz);
+            long unlockMs = now + (waitMs - TEMP_LOCK_BUFFER_MS);
+            String unlockLabel = fmt.format(new java.util.Date(unlockMs));
+            String reloginLabel = fmt.format(new java.util.Date(now + waitMs));
+            return new TempLockWaitInfo(waitMs, unlockLabel, reloginLabel);
         }
         return new TempLockWaitInfo(TEMP_LOCK_BUFFER_MS, null, null);
     }
@@ -419,7 +428,40 @@ public class AvatarHeadlessLauncher {
         }
     }
 
+    private static void runSelfTests() {
+        if (AvatarModAdapter.reconcileEarnedCoins(81182044L, 81182044L, 2000000, 83182044) != 2000000) {
+            throw new AssertionError("Positive reconnect spike failed");
+        }
+        if (AvatarModAdapter.reconcileEarnedCoins(12051966L, 12051966L, 1709956, -10342010) != 1709956) {
+            throw new AssertionError("Negative reconnect drop failed");
+        }
+        if (AvatarModAdapter.reconcileEarnedCoins(100000L, 300000L, 50000, 250000) != 250000) {
+            throw new AssertionError("Normal balance increase failed");
+        }
+        if (AvatarModAdapter.reconcileEarnedCoins(1000000L, 700000L, 200000, -100000) != -100000) {
+            throw new AssertionError("Normal balance decrease failed");
+        }
+        java.util.Calendar cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("GMT+7"));
+        cal.set(2026, java.util.Calendar.DECEMBER, 18, 3, 54, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+        long expectedDelay = (2L * 3600_000L) + TEMP_LOCK_BUFFER_MS;
+        long actualDelay = parseTempLockReloginDelayMs(
+                "Bạn bị khóa ongame vì nhập mã pin sai quá nhiều lần. Thời gian khóa dự kiến 5:54 - 18/12/2026 (OK)",
+                cal.getTimeInMillis());
+        if (actualDelay != expectedDelay) {
+            throw new AssertionError("Temp lock delay mismatch: " + actualDelay + " != " + expectedDelay);
+        }
+        if (parseTempLockReloginDelayMs("Tài khoản tạm khóa", cal.getTimeInMillis()) != TEMP_LOCK_BUFFER_MS) {
+            throw new AssertionError("Temp lock fallback failed");
+        }
+        System.out.println("SELFTEST_OK");
+    }
+
     public static void main(String[] args) {
+        if (args != null && args.length > 0 && "--selftest".equals(args[0])) {
+            runSelfTests();
+            return;
+        }
         try {
             System.setOut(new java.io.PrintStream(System.out, true, "UTF-8"));
             System.setErr(new java.io.PrintStream(System.err, true, "UTF-8"));
@@ -1006,6 +1048,8 @@ public class AvatarHeadlessLauncher {
                                     lastReportedPopupText = null;
                                     AvatarModAdapter.resetKeepAliveState();
                                     AvatarModAdapter.cancelModAutoReconnect();
+                                    System.out.println(
+                                            "[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\"Bị đăng xuất khỏi nhân vật, đang đăng nhập lại sau 20s...\"}");
                                     AvatarModAdapter.dismissCurrentDialogOnly();
                                     consecutiveReconnectAttempts++;
                                     String shortReason = "Đăng xuất khỏi nhân vật";
@@ -1040,6 +1084,8 @@ public class AvatarHeadlessLauncher {
                             lastReportedPopupText = null;
                             AvatarModAdapter.resetKeepAliveState();
                             AvatarModAdapter.cancelModAutoReconnect();
+                            System.out.println(
+                                    "[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\"Đang kết nối lại máy chủ sau 20s...\"}");
                             AvatarModAdapter.dismissCurrentDialogOnly();
                             consecutiveReconnectAttempts++;
                             String shortReason = "Chưa vào được game";

@@ -240,46 +240,48 @@ describe('Security Hardening & Bug Fixes', () => {
     assert.equal(readBattery().percentage, 52);
   });
 
-  it('Java engine guards Xu Up bidirectionally, fixes ChipMix isOnLoginScreen, and pauses bX on disconnect', () => {
+  it('Java engine recovery logic executes cleanly via --selftest and BotIpcProtocol handles [TẠM KHÓA], [LOGIN_ATTEMPT], and disconnected status', () => {
     const fs = require('fs');
     const path = require('path');
-    const adapterSrc = fs.readFileSync(path.resolve(__dirname, '../java-engine/src/AvatarModAdapter.java'), 'utf8');
-    const launcherSrc = fs.readFileSync(path.resolve(__dirname, '../java-engine/src/AvatarHeadlessLauncher.java'), 'utf8');
-
-    assert.ok(adapterSrc.includes('lastValidEarnedCoins'));
-    assert.ok(adapterSrc.includes('hasValidEarnedBaseline'));
-    assert.ok(adapterSrc.includes('syncTaskControllerPrevCoins'));
-    assert.ok(!/isOnLoginScreen[\s\S]*?superIdentifierClass/.test(adapterSrc));
-    assert.ok(launcherSrc.includes('AvatarModAdapter.pauseTaskControllerCoinTracker();'));
-  });
-
-  it('BotIpcProtocol & Java engine handle temporary OnGame/PIN lock and deduplicate reconnect/farm logs', () => {
-    const fs = require('fs');
-    const path = require('path');
+    const { execFileSync } = require('child_process');
     const BotIpcProtocol = require('../src/infrastructure/process/BotIpcProtocol');
+    const JavaDetector = require('../src/infrastructure/process/JavaDetector');
 
-    const parsed = BotIpcProtocol.parseLine(
+    const parsedTempLock = BotIpcProtocol.parseLine(
       '⚠️ [TẠM KHÓA]: Bạn bị khóa ongame vì nhập mã pin sai quá nhiều lần. Thời gian khóa dự kiến 5:54 - 18/12/2026 (OK) -> Đã đăng xuất, tự động vào lại lúc 05:59...',
       'stdout',
       { username: 'hoangphambmt123', proxyId: 'px1' }
     );
-    assert.equal(parsed.logType, 'warn');
-    assert.equal(parsed.loginWatchdogAction, 'clear');
-    assert.equal(parsed.accountStatusUpdate, null);
+    assert.equal(parsedTempLock.logType, 'warn');
+    assert.equal(parsedTempLock.loginWatchdogAction, 'clear');
+    assert.equal(parsedTempLock.accountStatusUpdate, null);
 
-    const launcherSrc = fs.readFileSync(path.resolve(__dirname, '../java-engine/src/AvatarHeadlessLauncher.java'), 'utf8');
-    const adapterSrc = fs.readFileSync(path.resolve(__dirname, '../java-engine/src/AvatarModAdapter.java'), 'utf8');
-    assert.ok(launcherSrc.includes('parseTempLockReloginDelay'));
-    assert.ok(launcherSrc.includes('isTemporaryLockDialog'));
-    assert.ok(launcherSrc.includes('consecutiveReconnectAttempts'));
-    assert.ok(!launcherSrc.includes('[TỰ ĐỘNG ĐĂNG NHẬP LẠI]'));
-    assert.ok(!launcherSrc.includes('[THÔNG BÁO KHỞI ĐỘNG]'));
-    assert.ok(adapterSrc.includes('consumeSmartCropHint'));
+    const parsedSilentRetry = BotIpcProtocol.parseLine('[LOGIN_ATTEMPT]: {"retry":true}', 'stdout', { username: 'ol236', proxyId: 'px1' });
+    assert.equal(parsedSilentRetry.handledSpecialPacket, true);
+    assert.equal(parsedSilentRetry.loginWatchdogAction, 'reset');
+    assert.equal(parsedSilentRetry.shouldCheckProxyHealth, true);
 
-    const chipSchemaSrc = fs.readFileSync(path.resolve(__dirname, '../java-engine/src/ChipMixBuild13Schema.java'), 'utf8');
-    assert.ok(chipSchemaSrc.includes('playerLockedGoldField = "break"'));
-    assert.ok(adapterSrc.includes('stats.gold = moneyArr[2]'));
-    assert.ok(!adapterSrc.includes('stats.lockedGold = moneyArr[2]'));
+    const parsedFirstLogin = BotIpcProtocol.parseLine('[LOGIN_ATTEMPT]: {"retry":false}', 'stdout', { username: 'ol236', proxyId: 'px1' });
+    assert.equal(parsedFirstLogin.handledSpecialPacket, true);
+    assert.equal(parsedFirstLogin.loginWatchdogAction, 'reset');
+    assert.equal(parsedFirstLogin.shouldCheckProxyHealth, false);
+
+    const parsedLogout = BotIpcProtocol.parseLine(
+      '[ACCOUNT_STATUS]: {"state":"disconnected","message":"Bị đăng xuất khỏi nhân vật, đang đăng nhập lại sau 20s..."}',
+      'stdout',
+      { username: 'ol236' }
+    );
+    assert.equal(parsedLogout.handledSpecialPacket, true);
+    assert.equal(parsedLogout.accountStatusUpdate?.state, 'disconnected');
+
+    const rootDir = path.resolve(__dirname, '..');
+    const binDir = path.join(rootDir, 'java-engine', 'bin');
+    if (!fs.existsSync(path.join(binDir, 'AvatarHeadlessLauncher.class'))) {
+      execFileSync(process.execPath, [path.join(rootDir, 'java-engine', 'build.js')], { cwd: rootDir, stdio: 'pipe' });
+    }
+    const javaBin = JavaDetector.findJavaExecutable() || 'java';
+    const out = execFileSync(javaBin, ['-cp', binDir, 'AvatarHeadlessLauncher', '--selftest'], { cwd: rootDir, encoding: 'utf8' });
+    assert.match(out, /SELFTEST_OK/);
   });
 
   it('BillingUseCase.scheduleNextPendingSweep schedules 0 timers when idle and arms 1 timer when PENDING exists', async () => {
