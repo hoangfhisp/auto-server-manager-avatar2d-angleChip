@@ -13,7 +13,7 @@ const os = require('os');
 const fs = require('fs');
 const { defaultOtpCache } = require('../src/infrastructure/cache/OtpCache');
 const CrossProcessBus = require('../src/infrastructure/ipc/CrossProcessBus');
-const { collectSystemTelemetry } = require('../src/shared/utils/systemTelemetry');
+const { collectSystemTelemetry, createBatteryReader } = require('../src/shared/utils/systemTelemetry');
 const BillingUseCase = require('../src/application/use-cases/billing/BillingUseCase');
 const Voucher = require('../src/domain/entities/Voucher');
 const MySqlAccountRepository = require('../src/infrastructure/persistence/mysql/MySqlAccountRepository');
@@ -188,6 +188,69 @@ describe('Security Hardening & Bug Fixes', () => {
     assert.ok(data.cpu.cores >= 1);
     assert.equal(typeof data.cpu.usagePercent, 'number');
     assert.ok(data.memory.totalBytes > 0);
+  });
+
+  it('createBatteryReader preserves valid cache on transient failure and uses short retry backoff', async () => {
+    let now = 10000;
+    let calls = 0;
+    const responses = [
+      { supported: false, percentage: null, isCharging: false, status: 'AC' },
+      { supported: true, percentage: 47, isCharging: true, status: 'CHARGING' },
+      { supported: false, percentage: null, isCharging: false, status: 'AC' },
+      { supported: true, percentage: 52, isCharging: true, status: 'CHARGING' }
+    ];
+    const readBattery = createBatteryReader(async () => responses[calls++], {
+      nowFn: () => now,
+      successTtlMs: 30000,
+      retryBackoffMs: [3000, 10000, 30000]
+    });
+
+    // 1. Initial cold-start failure -> retries after 3s (not 30s)
+    readBattery();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls, 1);
+    assert.equal(readBattery().supported, false);
+
+    now += 2999;
+    readBattery();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls, 1);
+
+    // 2. Retry at +3s succeeds -> cached for 30s
+    now += 1;
+    readBattery();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls, 2);
+    assert.equal(readBattery().supported, true);
+    assert.equal(readBattery().percentage, 47);
+
+    // 3. After 30s TTL, transient failure must NOT overwrite valid cached battery
+    now += 30000;
+    readBattery();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls, 3);
+    assert.equal(readBattery().supported, true);
+    assert.equal(readBattery().percentage, 47);
+
+    // 4. Recovers at +3s retry with new percentage
+    now += 3000;
+    readBattery();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls, 4);
+    assert.equal(readBattery().percentage, 52);
+  });
+
+  it('Java engine guards Xu Up bidirectionally, fixes ChipMix isOnLoginScreen, and pauses bX on disconnect', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const adapterSrc = fs.readFileSync(path.resolve(__dirname, '../java-engine/src/AvatarModAdapter.java'), 'utf8');
+    const launcherSrc = fs.readFileSync(path.resolve(__dirname, '../java-engine/src/AvatarHeadlessLauncher.java'), 'utf8');
+
+    assert.ok(adapterSrc.includes('lastValidEarnedCoins'));
+    assert.ok(adapterSrc.includes('hasValidEarnedBaseline'));
+    assert.ok(adapterSrc.includes('syncTaskControllerPrevCoins'));
+    assert.ok(!/isOnLoginScreen[\s\S]*?superIdentifierClass/.test(adapterSrc));
+    assert.ok(launcherSrc.includes('AvatarModAdapter.pauseTaskControllerCoinTracker();'));
   });
 
   it('BillingUseCase.scheduleNextPendingSweep schedules 0 timers when idle and arms 1 timer when PENDING exists', async () => {

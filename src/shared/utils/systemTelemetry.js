@@ -118,34 +118,61 @@ async function resolveDeviceName() {
   return _cachedDeviceName;
 }
 
-let _cachedBattery = { supported: false, percentage: null, isCharging: false, status: 'AC' };
-let _cachedBatteryTs = 0;
-let _batteryRefreshPromise = null;
+const DEFAULT_BATTERY_STATE = { supported: false, percentage: null, isCharging: false, status: 'AC' };
+const DEFAULT_BATTERY_RETRY_BACKOFF_MS = [3000, 10000, 30000, 60000];
 
 /**
- * Non-blocking stale-while-revalidate battery reader (30s TTL).
- * Never blocks callers waiting on powershell.exe or termux-battery-status.
+ * Create a non-blocking stale-while-revalidate battery reader.
+ * - Preserves the last valid supported reading when a transient probe fails/times out.
+ * - Uses short escalating retry backoff on failures (3s -> 10s -> 30s -> 60s) instead of
+ *   locking out for 30s after a single Termux:API cold-start timeout.
  */
-function readBatteryInfo() {
-  const now = Date.now();
-  if (now - _cachedBatteryTs >= 30000 && !_batteryRefreshPromise) {
-    _batteryRefreshPromise = readBatteryInfoRaw()
-      .then((res) => {
-        if (res) _cachedBattery = res;
-        _cachedBatteryTs = Date.now();
-      })
-      .catch(() => {
-        _cachedBatteryTs = Date.now();
-      })
-      .finally(() => {
-        _batteryRefreshPromise = null;
-      });
-  }
-  return _cachedBattery;
+function createBatteryReader(rawReader, options = {}) {
+  const successTtlMs = Number.isFinite(options.successTtlMs) ? options.successTtlMs : 30000;
+  const retryBackoffMs = Array.isArray(options.retryBackoffMs) && options.retryBackoffMs.length > 0
+    ? options.retryBackoffMs
+    : DEFAULT_BATTERY_RETRY_BACKOFF_MS;
+  const nowFn = typeof options.nowFn === 'function' ? options.nowFn : Date.now;
+
+  let cached = { ...DEFAULT_BATTERY_STATE };
+  let nextRefreshTs = 0;
+  let failStreak = 0;
+  let inFlight = null;
+
+  return function readBattery() {
+    const now = nowFn();
+    if (now >= nextRefreshTs && !inFlight) {
+      inFlight = Promise.resolve()
+        .then(() => rawReader())
+        .then((res) => {
+          if (res && res.supported) {
+            cached = res;
+            failStreak = 0;
+            nextRefreshTs = nowFn() + successTtlMs;
+          } else {
+            const delay = retryBackoffMs[Math.min(failStreak, retryBackoffMs.length - 1)];
+            failStreak += 1;
+            nextRefreshTs = nowFn() + delay;
+          }
+        })
+        .catch(() => {
+          const delay = retryBackoffMs[Math.min(failStreak, retryBackoffMs.length - 1)];
+          failStreak += 1;
+          nextRefreshTs = nowFn() + delay;
+        })
+        .finally(() => {
+          inFlight = null;
+        });
+    }
+    return cached;
+  };
 }
+
+const readBatteryInfo = createBatteryReader(readBatteryInfoRaw);
+
 async function readBatteryInfoRaw() {
   if (process.platform === 'android' || process.platform === 'linux') {
-    const termuxRaw = await safeExec('termux-battery-status', [], 500);
+    const termuxRaw = await safeExec('termux-battery-status', [], 2500);
     if (termuxRaw) {
       try {
         const parsed = JSON.parse(termuxRaw);
@@ -553,4 +580,4 @@ async function collectSystemTelemetry(options = {}) {
   };
 }
 
-module.exports = { collectSystemTelemetry };
+module.exports = { collectSystemTelemetry, createBatteryReader };

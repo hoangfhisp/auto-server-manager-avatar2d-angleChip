@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased] - fix/security-hardening-xu-up-billing-and-telemetry
 
 ### Fixed
+- **Bidirectional `Xu Up` Protection & ChipMix Login Screen Detection (`AvatarModAdapter.java`, `AvatarHeadlessLauncher.java`)**:
+  - Fixed `isOnLoginScreen()` not matching ChipMix's `bx.do` (`ep` superclass) when `schema.superIdentifierClass` was `java.lang.Object`, preventing false `ĐĂNG NHẬP THÀNH CÔNG` detections during server maintenance.
+  - Replaced one-way `isJumpGlitch` (which wiped prior `Xu Up` to `0` on reconnect) with a bidirectional `lastValidEarnedCoins` discrepancy guard that recovers both negative (`-coins`) and positive (`+coins`) `bX.run()` spikes without losing accumulated progress, and persists the corrected value via `cs.try()`.
+  - Interrupted and cleared `bX`'s worker thread inside `pauseTaskControllerCoinTracker()`, invoked it immediately on all 5 disconnect/maintenance paths in `AvatarHeadlessLauncher.java`, and guarded `ensureTaskControllerRunning()` against 0-coin/non-world states.
+- **Android `Termux:API` Battery Cold-Start Delay (`systemTelemetry.js`)**: Increased `termux-battery-status` timeout from `500ms` to `2500ms`, preserved the last valid `supported: true` battery reading across transient timeouts, and replaced the 30s failure lockout with short escalating retry backoff (`3s -> 10s -> 30s -> 60s`).
 - **Negative `Xu Up` on Reconnect (`AvatarModAdapter.java`)**: Added `pauseTaskControllerCoinTracker()` to pause ChipMix's `bX` coin-delta thread (`bX.do = false`) and reset its previous-coin sentinel (`bX.this.do = -1`) before login/reconnect, preventing transient 0-coin login frames from subtracting `-xuBanDau` into `earnedCoins`.
 - **Last Login Tracking (`AuthService.js`)**: Updated `AuthService.refresh()` to persist `updateLastLogin(user.id)` and `lastLoginAt` during refresh token rotation.
 - **Rent Modal Plan Flicker (`RentSlotModal.jsx`)**: Added module-level SWR caching (`_cachedRentalPlans`, `_cachedDurationDiscounts`) and first-load spinner so opening/reopening "Thuê Slot Bot Tự Động" no longer flashes hardcoded `50k/60k/90k` defaults.

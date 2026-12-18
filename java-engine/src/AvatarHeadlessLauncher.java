@@ -736,6 +736,7 @@ public class AvatarHeadlessLauncher {
                                                 || lower.contains("đang online")))) {
                                     isCurrentlyOnline = false;
                                     isCurrentlyOnlineHolder[0] = false;
+                                    AvatarModAdapter.pauseTaskControllerCoinTracker();
                                     playerNullSince = 0;
                                     lastReportedPopupText = null;
                                     AvatarModAdapter.resetKeepAliveState();
@@ -798,6 +799,7 @@ public class AvatarHeadlessLauncher {
                                     }
                                     isCurrentlyOnline = false;
                                     isCurrentlyOnlineHolder[0] = false;
+                                    AvatarModAdapter.pauseTaskControllerCoinTracker();
                                     playerNullSince = 0;
                                     lastReportedPopupText = null;
                                     AvatarModAdapter.resetKeepAliveState();
@@ -844,6 +846,7 @@ public class AvatarHeadlessLauncher {
                                 // Socket thực sự đã đóng
                                 isCurrentlyOnline = false;
                                 isCurrentlyOnlineHolder[0] = false;
+                                AvatarModAdapter.pauseTaskControllerCoinTracker();
                                 playerNullSince = 0;
                                 lastReportedPopupText = null;
                                 AvatarModAdapter.resetKeepAliveState();
@@ -872,6 +875,7 @@ public class AvatarHeadlessLauncher {
                                 } else if (now - playerNullSince > 5000L) {
                                     isCurrentlyOnline = false;
                                     isCurrentlyOnlineHolder[0] = false;
+                                    AvatarModAdapter.pauseTaskControllerCoinTracker();
                                     playerNullSince = 0;
                                     lastReportedPopupText = null;
                                     AvatarModAdapter.resetKeepAliveState();
@@ -904,6 +908,7 @@ public class AvatarHeadlessLauncher {
                         if (!isCurrentlyOnline && (isSocketDead || isStuckLoading)) {
                             isCurrentlyOnline = false;
                             isCurrentlyOnlineHolder[0] = false;
+                            AvatarModAdapter.pauseTaskControllerCoinTracker();
                             playerNullSince = 0;
                             lastReportedPopupText = null;
                             AvatarModAdapter.resetKeepAliveState();
