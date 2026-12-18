@@ -275,6 +275,11 @@ describe('Security Hardening & Bug Fixes', () => {
     assert.ok(!launcherSrc.includes('[TỰ ĐỘNG ĐĂNG NHẬP LẠI]'));
     assert.ok(!launcherSrc.includes('[THÔNG BÁO KHỞI ĐỘNG]'));
     assert.ok(adapterSrc.includes('consumeSmartCropHint'));
+
+    const chipSchemaSrc = fs.readFileSync(path.resolve(__dirname, '../java-engine/src/ChipMixBuild13Schema.java'), 'utf8');
+    assert.ok(chipSchemaSrc.includes('playerLockedGoldField = "break"'));
+    assert.ok(adapterSrc.includes('stats.gold = moneyArr[2]'));
+    assert.ok(!adapterSrc.includes('stats.lockedGold = moneyArr[2]'));
   });
 
   it('BillingUseCase.scheduleNextPendingSweep schedules 0 timers when idle and arms 1 timer when PENDING exists', async () => {

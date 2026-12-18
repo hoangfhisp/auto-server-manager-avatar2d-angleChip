@@ -1701,8 +1701,9 @@ public class AvatarModAdapter {
                             boolean isStatic = java.lang.reflect.Modifier.isStatic(f.getModifiers());
 
                             // Mảng tiền xu / lượng (int[])
-                            if (!isStatic && (f.getName().equals(schema.playerCoinsArrayField)
-                                    || f.getType().equals(int[].class))) {
+                            if (!isStatic && pCls.equals(playerObj.getClass())
+                                    && (f.getName().equals(schema.playerCoinsArrayField)
+                                            || f.getType().equals(int[].class))) {
                                 if (f.getType().equals(int[].class)) {
                                     int[] moneyArr = (int[]) f.get(playerObj);
                                     if (moneyArr != null && moneyArr.length > 0) {
@@ -1716,28 +1717,26 @@ public class AvatarModAdapter {
                                                 }
                                             }
                                         }
-                                        if (moneyArr.length > 1 && moneyArr[1] >= 0) {
-                                            stats.gold = moneyArr[1];
+                                        if (moneyArr.length > 2 && moneyArr[2] >= 0) {
+                                            stats.gold = moneyArr[2];
                                             if (stats.gold > 0)
                                                 lastKnownGold = stats.gold;
-                                        }
-                                        if (moneyArr.length > 2 && moneyArr[2] >= 0) {
-                                            stats.lockedGold = moneyArr[2];
-                                            if (stats.lockedGold > 0)
-                                                lastKnownLockedGold = stats.lockedGold;
                                         }
                                     }
                                 }
                             }
 
-                            // Lượng khóa (int) nếu nằm riêng field
-                            if (!isStatic && schema.playerLockedGoldField != null
+                            // Lượng khóa (int) nằm riêng field (eh.break trên ChipMix, ef.do trên Fish, dD.do trên UpXu)
+                            if (!isStatic && pCls.equals(playerObj.getClass())
+                                    && schema.playerLockedGoldField != null
                                     && f.getName().equals(schema.playerLockedGoldField)
                                     && f.getType().equals(int.class)) {
                                 int lg = f.getInt(playerObj);
-                                if (lg > 0) {
+                                if (lg >= 0) {
                                     stats.lockedGold = lg;
-                                    lastKnownLockedGold = stats.lockedGold;
+                                    if (lg > 0) {
+                                        lastKnownLockedGold = lg;
+                                    }
                                 }
                             }
 

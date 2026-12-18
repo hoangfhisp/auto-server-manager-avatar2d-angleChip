@@ -43,7 +43,7 @@ public class ChipMixBuild13Schema implements IModSchema {
         schema.playerContainerClasses = new String[] { "main.AngelChip", "go" };
         schema.playerClassName = "eh";
         schema.playerCoinsArrayField = "do";
-        schema.playerLockedGoldField = "do";
+        schema.playerLockedGoldField = "break";
         schema.playerNameFields = new String[] { "if", "do", "for", "int" };
 
         schema.upThueClassName = "aQ";
