@@ -305,6 +305,48 @@ public class AvatarHeadlessLauncher {
                 || lower.contains("tạm khóa") || lower.contains("tạm khoá");
     }
 
+    public static boolean isActionableDisconnectPopup(String lower) {
+        if (lower == null || lower.trim().isEmpty())
+            return false;
+        if (lower.contains("đang lấy dữ liệu") || lower.contains("xin chờ")
+                || lower.contains("chờ xíu") || isNoisyInfoPopup(lower)) {
+            return false;
+        }
+        if (lower.contains("đang đăng nhập") && !lower.contains("tài khoản đang đăng nhập")) {
+            return false;
+        }
+        if (lower.contains("đang kết nối")) {
+            return false;
+        }
+        if (isTemporaryLockDialog(lower)) {
+            return true;
+        }
+        if (lower.contains("sai mật khẩu") || lower.contains("sai tài khoản")
+                || lower.contains("tài khoản hoặc mật khẩu")
+                || (lower.contains("mật khẩu") && (lower.contains("sai") || lower.contains("không đúng")))
+                || lower.contains("tài khoản không tồn tại") || lower.contains("không chính xác")
+                || lower.contains("khóa") || lower.contains("khoá")) {
+            return true;
+        }
+        return lower.contains("mất kết nối")
+                || lower.contains("kết nối thất bại")
+                || lower.contains("không thể kết nối")
+                || lower.contains("lỗi kết nối")
+                || lower.contains("bảo trì")
+                || lower.contains("quá tải")
+                || lower.contains("nơi khác")
+                || lower.contains("khác đăng nhập")
+                || lower.contains("máy khác")
+                || lower.contains("người đăng nhập")
+                || lower.contains("phiên làm việc")
+                || lower.contains("quá nhanh")
+                || lower.contains("tài khoản đang đăng nhập")
+                || lower.contains("đang online")
+                || lower.contains("timeout")
+                || lower.contains("socket")
+                || lower.contains("thất bại");
+    }
+
     private static boolean isNoisyInfoPopup(String lower) {
         if (lower == null)
             return false;
@@ -453,6 +495,16 @@ public class AvatarHeadlessLauncher {
         }
         if (parseTempLockReloginDelayMs("Tài khoản tạm khóa", cal.getTimeInMillis()) != TEMP_LOCK_BUFFER_MS) {
             throw new AssertionError("Temp lock fallback failed");
+        }
+        if (!isActionableDisconnectPopup("kết nối thất bại. xin kiểm tra kết nối wifi/3g (ok)")) {
+            throw new AssertionError("Expected actionable disconnect popup for connection failure");
+        }
+        if (!isActionableDisconnectPopup("bạn bị khóa ongame vì nhập mã pin sai quá nhiều lần")) {
+            throw new AssertionError("Expected actionable disconnect popup for temp lock");
+        }
+        if (isActionableDisconnectPopup("xin chờ...") || isActionableDisconnectPopup("đang kết nối tới máy chủ")
+                || isActionableDisconnectPopup("khu vực đã đầy")) {
+            throw new AssertionError("Benign info/loading popup should not trigger early break");
         }
         System.out.println("SELFTEST_OK");
     }
@@ -732,6 +784,15 @@ public class AvatarHeadlessLauncher {
                                         }
                                     }
                                 }
+                                String breakLower = candidateDialog.toLowerCase();
+                                boolean withinLoginGrace = !isCurrentlyOnline && (
+                                        ((breakLower.contains("tài khoản đang đăng nhập") || breakLower.contains("đang online"))
+                                                && (System.currentTimeMillis() - lastLoginAttemptTime < 15000L))
+                                        || (breakLower.contains("mất kết nối")
+                                                && (System.currentTimeMillis() - lastLoginAttemptTime < 3000L)));
+                                if (!withinLoginGrace && isActionableDisconnectPopup(breakLower)) {
+                                    break;
+                                }
                             }
                         }
 
@@ -907,6 +968,7 @@ public class AvatarHeadlessLauncher {
                                         System.out.println("🔍 [NET_DEBUG] (on_error_popup): " + AvatarModAdapter.getNetworkDebugInfo());
                                     }
                                     AvatarModAdapter.dismissCurrentDialogOnly();
+                                    AvatarModAdapter.forceResetNetworkSocket();
                                     consecutiveReconnectAttempts++;
                                     String shortReason = currentDialog;
                                     boolean reasonChanged = !shortReason.equals(lastReconnectReason);
@@ -1022,6 +1084,7 @@ public class AvatarHeadlessLauncher {
                                 System.out.println(
                                         "[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\"Mất kết nối / Đóng socket, đang đăng nhập lại sau 20s...\"}");
                                 AvatarModAdapter.dismissCurrentDialogOnly();
+                                AvatarModAdapter.forceResetNetworkSocket();
                                 consecutiveReconnectAttempts++;
                                 String shortReason = "Đóng socket / mất kết nối";
                                 boolean reasonChanged = !shortReason.equals(lastReconnectReason);
@@ -1037,10 +1100,10 @@ public class AvatarHeadlessLauncher {
                                 continue;
                             } else if (!inWorld) {
                                 // Socket vẫn mở nhưng nhân vật chưa ở trong map (có thể đang chuyển map/khu)
-                                // Cho phép grace period 5 giây để game nạp map xong trước khi coi là bị đăng xuất
+                                // Cho phép grace period 10 giây để game nạp map xong trước khi coi là bị đăng xuất
                                 if (playerNullSince == 0) {
                                     playerNullSince = now;
-                                } else if (now - playerNullSince > 5000L) {
+                                } else if (now - playerNullSince > 10000L) {
                                     isCurrentlyOnline = false;
                                     isCurrentlyOnlineHolder[0] = false;
                                     AvatarModAdapter.pauseTaskControllerCoinTracker();
@@ -1051,6 +1114,7 @@ public class AvatarHeadlessLauncher {
                                     System.out.println(
                                             "[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\"Bị đăng xuất khỏi nhân vật, đang đăng nhập lại sau 20s...\"}");
                                     AvatarModAdapter.dismissCurrentDialogOnly();
+                                    AvatarModAdapter.forceResetNetworkSocket();
                                     consecutiveReconnectAttempts++;
                                     String shortReason = "Đăng xuất khỏi nhân vật";
                                     boolean reasonChanged = !shortReason.equals(lastReconnectReason);
@@ -1087,6 +1151,7 @@ public class AvatarHeadlessLauncher {
                             System.out.println(
                                     "[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\"Đang kết nối lại máy chủ sau 20s...\"}");
                             AvatarModAdapter.dismissCurrentDialogOnly();
+                            AvatarModAdapter.forceResetNetworkSocket();
                             consecutiveReconnectAttempts++;
                             String shortReason = "Chưa vào được game";
                             boolean reasonChanged = !shortReason.equals(lastReconnectReason);

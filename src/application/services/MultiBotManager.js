@@ -256,8 +256,11 @@ class MultiBotManager extends EventEmitter {
         }
       } catch (e) {}
 
+      const staggerMs = Math.max(0, Number(process.env.BOT_RESUME_STAGGER_MS ?? 2500));
+      let resumedCount = 0;
       console.log(`🤖 Tự động khôi phục treo ${idList.length} tài khoản Avatar từ MySQL...`);
       for (const accId of idList) {
+        if (this.isShuttingDown) break;
         try {
           const regBot = this.processRegistry.getBot(accId);
           if (
@@ -273,8 +276,13 @@ class MultiBotManager extends EventEmitter {
             await new Promise(resolve => setTimeout(resolve, 300));
           }
           if (!this.isAccountRunning(accId)) {
+            if (resumedCount > 0 && staggerMs > 0) {
+              await new Promise(resolve => setTimeout(resolve, staggerMs));
+              if (this.isShuttingDown) break;
+            }
             const restoreAutoType = savedAutoStates[accId] || null;
             await this.startAccount(accId, { restoreAutoType, isServerRestore: true });
+            resumedCount++;
           }
         } catch (err) {
           console.error(`❌ Không thể khôi phục tài khoản [${accId}]:`, err.message);

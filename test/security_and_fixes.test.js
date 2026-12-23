@@ -274,8 +274,42 @@ describe('Security Hardening & Bug Fixes', () => {
     assert.equal(parsedLogout.handledSpecialPacket, true);
     assert.equal(parsedLogout.accountStatusUpdate?.state, 'disconnected');
 
+    // Stale/cached [PLAYER_STATS] must never flip disconnected/maintenance/offline back to online
+    for (const nonConnectState of ['disconnected', 'maintenance', 'offline']) {
+      const statsDuringNonOnline = BotIpcProtocol.parseLine(
+        '[PLAYER_STATS]: {"coins":13791540,"isAutoRunning":true,"autoType":"diamond"}',
+        'stdout',
+        {
+          username: 'hoangbmt023',
+          accountState: { state: nonConnectState, isError: false, isMaintenance: nonConnectState === 'maintenance' },
+          playerStats: { coins: 13791540 }
+        }
+      );
+      assert.equal(statsDuringNonOnline.accountStatusUpdate, null, `PLAYER_STATS must not overwrite ${nonConnectState} state`);
+    }
+
+    // Startup/connecting states still infer online when fresh positive coins arrive, but NOT from stale currentStats when parsed.coins === 0
+    const statsConnectingFresh = BotIpcProtocol.parseLine(
+      '[PLAYER_STATS]: {"coins":500000}',
+      'stdout',
+      { username: 'ol236', accountState: { state: 'connecting', isError: false }, playerStats: { coins: 0 } }
+    );
+    assert.equal(statsConnectingFresh.accountStatusUpdate?.state, 'online');
+
+    const statsConnectingZero = BotIpcProtocol.parseLine(
+      '[PLAYER_STATS]: {"coins":0}',
+      'stdout',
+      { username: 'ol236', accountState: { state: 'connecting', isError: false }, playerStats: { coins: 500000 } }
+    );
+    assert.equal(statsConnectingZero.accountStatusUpdate, null);
+
     const rootDir = path.resolve(__dirname, '..');
     const srcDir = path.join(rootDir, 'java-engine', 'src');
+    const adapterSrc = fs.readFileSync(path.join(srcDir, 'AvatarModAdapter.java'), 'utf8');
+    assert.match(adapterSrc, /resetChipMixReconnectState\(/);
+    assert.match(adapterSrc, /f\.setInt\(null,\s*8\)/);
+    assert.match(adapterSrc, /"bK"\.equals\(f\.getType\(\)\.getName\(\)\)/);
+    assert.match(adapterSrc, /"hc"\.equals\(f\.getType\(\)\.getName\(\)\)/);
     const binDir = path.join(rootDir, 'java-engine', 'bin');
     const launcherClass = path.join(binDir, 'AvatarHeadlessLauncher.class');
     const adapterClass = path.join(binDir, 'AvatarModAdapter.class');
