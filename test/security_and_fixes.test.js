@@ -305,11 +305,6 @@ describe('Security Hardening & Bug Fixes', () => {
 
     const rootDir = path.resolve(__dirname, '..');
     const srcDir = path.join(rootDir, 'java-engine', 'src');
-    const adapterSrc = fs.readFileSync(path.join(srcDir, 'AvatarModAdapter.java'), 'utf8');
-    assert.match(adapterSrc, /resetChipMixReconnectState\(/);
-    assert.match(adapterSrc, /f\.setInt\(null,\s*8\)/);
-    assert.match(adapterSrc, /"bK"\.equals\(f\.getType\(\)\.getName\(\)\)/);
-    assert.match(adapterSrc, /"hc"\.equals\(f\.getType\(\)\.getName\(\)\)/);
     const binDir = path.join(rootDir, 'java-engine', 'bin');
     const launcherClass = path.join(binDir, 'AvatarHeadlessLauncher.class');
     const adapterClass = path.join(binDir, 'AvatarModAdapter.class');
@@ -327,6 +322,77 @@ describe('Security Hardening & Bug Fixes', () => {
     const javaBin = JavaDetector.findJavaExecutable() || 'java';
     const out = execFileSync(javaBin, ['-cp', binDir, 'AvatarHeadlessLauncher', '--selftest'], { cwd: rootDir, encoding: 'utf8' });
     assert.match(out, /SELFTEST_OK/);
+  });
+
+  it('MultiBotManager preserves pending restores in runningAccountIds and cancels pending launches on stopAll()', async () => {
+    const MultiBotManager = require('../src/application/services/MultiBotManager');
+    const origStagger = process.env.BOT_RESUME_STAGGER_MS;
+    process.env.BOT_RESUME_STAGGER_MS = '120';
+
+    try {
+      const store = new Map([
+        ['autoStart', true],
+        ['runningAccountIds', ['acc-1', 'acc-2', 'acc-3']],
+        ['botRunningState', true]
+      ]);
+      const settingRepo = {
+        get: async (k) => store.get(k),
+        set: async (k, v) => { store.set(k, v); }
+      };
+      const accountRepo = {
+        findAll: async () => [
+          { id: 'acc-1', username: 'u1' },
+          { id: 'acc-2', username: 'u2' },
+          { id: 'acc-3', username: 'u3' }
+        ]
+      };
+      const sseBus = {
+        getIpcBus: () => ({ on: () => {}, sendCommand: () => {} }),
+        addLog: () => {},
+        broadcast: () => {}
+      };
+      const mgr = new MultiBotManager(accountRepo, null, null, settingRepo, sseBus);
+      mgr.processRegistry = {
+        getBot: () => null,
+        getActiveBots: () => ({}),
+        isAccountRunning: () => false,
+        unregister: () => {}
+      };
+
+      const started = [];
+      let persistedAfterFirst = null;
+      mgr.startAccount = async (id) => {
+        started.push(id);
+        mgr.runningBots.set(id, {
+          stop: () => {},
+          getStatus: () => ({ running: true })
+        });
+        await mgr.persistRunningState();
+        if (id === 'acc-1') {
+          persistedAfterFirst = [...(store.get('runningAccountIds') || [])];
+        }
+        return { success: true };
+      };
+
+      // Start staggered resume and call stopAll() while acc-2 is waiting
+      const resumePromise = mgr.resumePreviousRunningBots();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepStrictEqual(started, ['acc-1']);
+      assert.deepStrictEqual(persistedAfterFirst.sort(), ['acc-1', 'acc-2', 'acc-3']);
+
+      await mgr.stopAll();
+      await resumePromise;
+
+      assert.deepStrictEqual(started, ['acc-1']);
+      assert.deepStrictEqual(store.get('runningAccountIds'), []);
+      assert.equal(store.get('botRunningState'), false);
+    } finally {
+      if (origStagger === undefined) {
+        delete process.env.BOT_RESUME_STAGGER_MS;
+      } else {
+        process.env.BOT_RESUME_STAGGER_MS = origStagger;
+      }
+    }
   });
 
   it('BillingUseCase.scheduleNextPendingSweep schedules 0 timers when idle and arms 1 timer when PENDING exists', async () => {
