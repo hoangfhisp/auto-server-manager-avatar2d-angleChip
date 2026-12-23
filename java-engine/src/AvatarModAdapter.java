@@ -349,8 +349,6 @@ public class AvatarModAdapter {
         if (schema == ModSchema.CHIP_MIX && !inWorldNow) {
             pauseTaskControllerCoinTracker(cl, schema);
         }
-        long prevKnownCoins = lastKnownCoins;
-        long rawCoins = 0;
         if (schema == null || schema.dialogContainerClass == null)
             return null;
         try {
@@ -617,6 +615,85 @@ public class AvatarModAdapter {
         }
     }
 
+    /**
+     * Reset trạng thái giao thức & task nội bộ của bản ChipMix khi ngắt kết nối / đăng nhập lại:
+     * 1. main.AngelChip.if = 8 (khôi phục service handler đăng nhập, tránh fV.for() gửi sai handler khiến server ngắt trong < 500ms)
+     * 2. fJ.do().do = null (xóa sub-handler bK của map cũ để fJ.for(bm) không nuốt mất Packet -4/-5)
+     * 3. bX.do = null (xóa task hc đang treo để ge.do() không chạy luồng tự reconnect ngầm xung đột với launcher)
+     */
+    public static void resetChipMixReconnectState() {
+        resetChipMixReconnectState(getClassLoader(), getCurrentSchema());
+    }
+
+    public static void resetChipMixReconnectState(ClassLoader cl, ModSchema schema) {
+        if (cl == null || schema == null)
+            return;
+        if (schema != ModSchema.CHIP_MIX && !"Bản ChipMix Full (build13)".equals(schema.name)) {
+            return;
+        }
+        pauseTaskControllerCoinTracker(cl, schema);
+
+        // 1. Reset main.AngelChip.if = 8 (login/auth service handler)
+        try {
+            Class<?> angelChipCls = cl.loadClass("main.AngelChip");
+            for (Field f : angelChipCls.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                        && "if".equals(f.getName())
+                        && f.getType().equals(int.class)) {
+                    f.setAccessible(true);
+                    f.setInt(null, 8);
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 2. Clear fJ.do().do = null (bK packet sub-handler)
+        try {
+            Class<?> fjCls = cl.loadClass("fJ");
+            Object fjInst = null;
+            for (Method m : fjCls.getDeclaredMethods()) {
+                if ("do".equals(m.getName()) && m.getParameterCount() == 0
+                        && java.lang.reflect.Modifier.isStatic(m.getModifiers())
+                        && m.getReturnType().equals(fjCls)) {
+                    m.setAccessible(true);
+                    fjInst = m.invoke(null);
+                    break;
+                }
+            }
+            if (fjInst != null) {
+                for (Field f : fjCls.getDeclaredFields()) {
+                    if (!java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                            && "do".equals(f.getName())
+                            && ("bK".equals(f.getType().getName()) || f.getType().isInterface())) {
+                        f.setAccessible(true);
+                        f.set(fjInst, null);
+                        break;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 3. Clear bX.do = null (active hc task reference; persistentAutoHolder will restore after login)
+        try {
+            String taskCtrlName = (schema.taskControllerClassName != null && !schema.taskControllerClassName.isEmpty())
+                    ? schema.taskControllerClassName
+                    : "bX";
+            Class<?> taskCtrlCls = cl.loadClass(taskCtrlName);
+            for (Field f : taskCtrlCls.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                        && "do".equals(f.getName())
+                        && "hc".equals(f.getType().getName())) {
+                    f.setAccessible(true);
+                    f.set(null, null);
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void forceResetNetworkSocket() {
         farmPlotDataStale = true;
         ClassLoader cl = getClassLoader();
@@ -628,8 +705,6 @@ public class AvatarModAdapter {
         if (schema == ModSchema.CHIP_MIX && !inWorldNow) {
             pauseTaskControllerCoinTracker(cl, schema);
         }
-        long prevKnownCoins = lastKnownCoins;
-        long rawCoins = 0;
         if (schema == null || schema.networkClassName == null)
             return;
         try {
@@ -693,7 +768,10 @@ public class AvatarModAdapter {
                 } catch (Throwable ignored) {
                 }
             }
+            resetChipMixReconnectState(cl, schema);
+            cancelModAutoReconnect();
             Thread.sleep(1000);
+            cancelModAutoReconnect();
             dismissCurrentDialogOnly();
         } catch (Throwable ignored) {
         }
@@ -724,8 +802,8 @@ public class AvatarModAdapter {
         }
 
         forceResetNetworkSocket();
+        resetChipMixReconnectState(cl, schema);
         cancelModAutoReconnect();
-        pauseTaskControllerCoinTracker(cl, schema);
         sessionBaselineCoins = -1; // Reset mốc xu ban đầu khi bắt đầu phiên đăng nhập mới
 
         String finalUser = (username != null && !username.isEmpty()) ? username : "";
@@ -937,8 +1015,6 @@ public class AvatarModAdapter {
         if (schema == ModSchema.CHIP_MIX && !inWorldNow) {
             pauseTaskControllerCoinTracker(cl, schema);
         }
-        long prevKnownCoins = lastKnownCoins;
-        long rawCoins = 0;
             if (cl == null || schema == null || schema.networkClassName == null) {
                 return "cl_or_schema_null";
             }
@@ -1138,8 +1214,6 @@ public class AvatarModAdapter {
         if (schema == ModSchema.CHIP_MIX && !inWorldNow) {
             pauseTaskControllerCoinTracker(cl, schema);
         }
-        long prevKnownCoins = lastKnownCoins;
-        long rawCoins = 0;
         Boolean socketConnected = getSocketConnectionStatus(cl, schema);
 
         // 1. Kiểm tra socket thực tế: Nếu socket đã đóng (!socketConnected) -> Chắc chắn 100% mất kết nối
@@ -1614,8 +1688,6 @@ public class AvatarModAdapter {
         if (schema == ModSchema.CHIP_MIX && !inWorldNow) {
             pauseTaskControllerCoinTracker(cl, schema);
         }
-        long prevKnownCoins = lastKnownCoins;
-        long rawCoins = 0;
             if (schema.dialogContainerClass != null) {
                 try {
                     Class<?> containerCls = cl.loadClass(schema.dialogContainerClass);
@@ -2759,8 +2831,6 @@ public class AvatarModAdapter {
         if (schema == ModSchema.CHIP_MIX && !inWorldNow) {
             pauseTaskControllerCoinTracker(cl, schema);
         }
-        long prevKnownCoins = lastKnownCoins;
-        long rawCoins = 0;
         if (schema == null || schema.playerContainerClasses == null)
             return;
         for (String containerName : schema.playerContainerClasses) {
@@ -4057,8 +4127,6 @@ public class AvatarModAdapter {
         if (schema == ModSchema.CHIP_MIX && !inWorldNow) {
             pauseTaskControllerCoinTracker(cl, schema);
         }
-        long prevKnownCoins = lastKnownCoins;
-        long rawCoins = 0;
 
         try {
             Class<?> taskCtrlCls = cl.loadClass(schema.taskControllerClassName);
@@ -4448,8 +4516,6 @@ public class AvatarModAdapter {
         if (schema == ModSchema.CHIP_MIX && !inWorldNow) {
             pauseTaskControllerCoinTracker(cl, schema);
         }
-        long prevKnownCoins = lastKnownCoins;
-        long rawCoins = 0;
         AutoTaskInfo curTask = getActiveAutoTask();
 
         // 1. Nếu đang có Subtask chạy (isSubTask == true) và người dùng yêu cầu dừng
@@ -4532,8 +4598,6 @@ public class AvatarModAdapter {
         if (schema == ModSchema.CHIP_MIX && !inWorldNow) {
             pauseTaskControllerCoinTracker(cl, schema);
         }
-        long prevKnownCoins = lastKnownCoins;
-        long rawCoins = 0;
 
         try {
             Class<?> taskCtrlCls = cl.loadClass(schema.taskControllerClassName);

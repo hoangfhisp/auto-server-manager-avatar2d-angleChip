@@ -4,9 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased] - fix/security-hardening-xu-up-billing-and-telemetry
+## [Unreleased] - fix/chipmix-reconnect-state-and-ipc-online-flicker
 
 ### Fixed
+- **ChipMix In-JVM Reconnect Deadlock & False `Online` Flicker (`AvatarModAdapter.java`, `AvatarHeadlessLauncher.java`, `BotIpcProtocol.js`, `MultiBotManager.js`)**:
+  - Added `AvatarModAdapter.resetChipMixReconnectState()` to reset `main.AngelChip.if = 8` (login handler ID), clear `fJ.do().do = null` (so `fJ.for(bm)` does not swallow Packet `-4` Login Success), and clear `bX.do = null` (disabling the mod's conflicting internal `ge` reconnect thread while preserving `persistentAutoHolder` and smart-crop timers).
+  - Updated `AvatarHeadlessLauncher.java` to call `forceResetNetworkSocket()` before sleeping 20s across all 5 disconnect/reconnect paths, break out of the 2.5s `subTick` loop immediately on actionable disconnect/lock popups (`isActionableDisconnectPopup()`), and extend `playerNullSince` map-transition grace from 5s to 10s.
+  - Fixed `BotIpcProtocol.parseLine()` so `[PLAYER_STATS]` no longer overwrites `disconnected`, `maintenance`, or `offline` states back to `Đang Treo Online` using stale cached coins.
+  - Added configurable startup staggering (`BOT_RESUME_STAGGER_MS`, default `2500ms`) in `MultiBotManager.resumePreviousRunningBots()` to prevent simultaneous post-reboot login bursts on shared Direct IP.
 - **Gold (`Lượng`) vs Locked Gold (`Lượng khóa`) Mapping (`AvatarModAdapter.java`, `ChipMixBuild13Schema.java`)**: Fixed `extractPlayerStats()` mapping `moneyArr[2]` (`do[2]`) to `stats.gold` instead of `stats.lockedGold`, and updated `ChipMixBuild13Schema.playerLockedGoldField` from `"do"` to `"break"` (`eh.break`), matching `eh.do(int, int, int)` / `ef.do` / `dD.do`.
 - **Temporary OnGame / PIN Lock Recovery (`AvatarHeadlessLauncher.java`, `BotIpcProtocol.js`)**: Detected temporary OnGame/PIN lock popups before permanent `auth_error`/`account_locked` exit, parsed `HH:mm - d/M/yyyy` unlock timestamps (GMT+7) with a 5-minute safety buffer (or 5-minute fallback), logged out cleanly while preserving `persistentAutoHolder`, cleared the 18s proxy login watchdog, and auto-relogged + restored the active auto task after unlock.
 - **Bot Log Deduplication & Reconnect Compression (`AvatarHeadlessLauncher.java`, `AvatarModAdapter.java`)**: Removed redundant `[TỰ ĐỘNG ĐĂNG NHẬP LẠI]` and `[THÔNG BÁO KHỞI ĐỘNG]` lines, gated routine `fastSwitchMap`/`enableBuiltinKeepAlive` logs behind `-Davatar.debug`, silenced repetitive info popups (captcha quota > 20, PIN ok, full zone, opponent not ready, update prompt), compressed prolonged reconnect/maintenance retries into 1 initial line + 5-attempt heartbeat summaries, and merged smart-crop maturity hints into `HOÀN TẤT FARM`.

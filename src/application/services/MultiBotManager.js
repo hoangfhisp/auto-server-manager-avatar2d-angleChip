@@ -27,6 +27,9 @@ class MultiBotManager extends EventEmitter {
     this.runningAutoMap = new Map(); // accountId -> active autoType (persisted across server restarts)
     this.isShuttingDown = false;
     this._inFlightStarts = new Set();
+    this._pendingRestoreIds = new Set();
+    this._restoreCancelled = false;
+    this._restoreWaitWake = null;
     this.processRegistry = new ProcessRegistry();
     this.ipcBus = sseEventBus && sseEventBus.getIpcBus ? sseEventBus.getIpcBus() : new CrossProcessBus();
 
@@ -119,6 +122,9 @@ class MultiBotManager extends EventEmitter {
   }
 
   async stopAccount(accountId) {
+    if (accountId && this._pendingRestoreIds) {
+      this._pendingRestoreIds.delete(accountId);
+    }
     return this.stopBotUseCase.execute(accountId);
   }
 
@@ -150,6 +156,16 @@ class MultiBotManager extends EventEmitter {
   }
 
   async stopAll() {
+    this._restoreCancelled = true;
+    if (this._pendingRestoreIds) {
+      this._pendingRestoreIds.clear();
+    }
+    if (this._restoreWaitWake) {
+      const wake = this._restoreWaitWake;
+      this._restoreWaitWake = null;
+      wake();
+    }
+
     // 1. Stop all local processes
     for (const [accId, botProcess] of this.runningBots.entries()) {
       botProcess.stop();
@@ -214,7 +230,13 @@ class MultiBotManager extends EventEmitter {
     if (!this.settingRepo) return;
     try {
       const runningAccs = await this.getRunningAccounts();
-      const runningIds = runningAccs.map(a => a.id);
+      const mergedIds = new Set(runningAccs.map(a => a.id));
+      if (this._pendingRestoreIds && this._pendingRestoreIds.size > 0) {
+        for (const pendingId of this._pendingRestoreIds) {
+          mergedIds.add(pendingId);
+        }
+      }
+      const runningIds = Array.from(mergedIds);
       await this.settingRepo.set('runningAccountIds', runningIds);
       await this.settingRepo.set('botRunningState', runningIds.length > 0);
     } catch (e) {
@@ -256,29 +278,64 @@ class MultiBotManager extends EventEmitter {
         }
       } catch (e) {}
 
+      const staggerMs = Math.max(0, Number(process.env.BOT_RESUME_STAGGER_MS ?? 2500));
+      let resumedCount = 0;
+      this._restoreCancelled = false;
+      this._pendingRestoreIds = new Set(idList);
       console.log(`🤖 Tự động khôi phục treo ${idList.length} tài khoản Avatar từ MySQL...`);
-      for (const accId of idList) {
-        try {
-          const regBot = this.processRegistry.getBot(accId);
-          if (
-            regBot &&
-            regBot.pid &&
-            regBot.workerPid &&
-            regBot.workerPid !== process.pid &&
-            !ProcessRegistry.isPidAlive(regBot.workerPid)
-          ) {
-            console.warn(`⚠️ [MultiBotManager] Phát hiện tiến trình bot mồ côi [${regBot.username || accId}] (PID ${regBot.pid}, worker cũ ${regBot.workerPid} đã tắt). Đang thu hồi để khởi chạy lại...`);
-            ProcessRegistry.killPid(regBot.pid, true);
-            this.processRegistry.unregister(accId, { pid: regBot.pid, startTime: regBot.startTime });
-            await new Promise(resolve => setTimeout(resolve, 300));
+      try {
+        for (const accId of idList) {
+          if (this.isShuttingDown || this._restoreCancelled) break;
+          if (!this._pendingRestoreIds.has(accId)) continue;
+          try {
+            const regBot = this.processRegistry.getBot(accId);
+            if (
+              regBot &&
+              regBot.pid &&
+              regBot.workerPid &&
+              regBot.workerPid !== process.pid &&
+              !ProcessRegistry.isPidAlive(regBot.workerPid)
+            ) {
+              console.warn(`⚠️ [MultiBotManager] Phát hiện tiến trình bot mồ côi [${regBot.username || accId}] (PID ${regBot.pid}, worker cũ ${regBot.workerPid} đã tắt). Đang thu hồi để khởi chạy lại...`);
+              ProcessRegistry.killPid(regBot.pid, true);
+              this.processRegistry.unregister(accId, { pid: regBot.pid, startTime: regBot.startTime });
+              await new Promise(resolve => setTimeout(resolve, 300));
+              if (this.isShuttingDown || this._restoreCancelled) break;
+              if (!this._pendingRestoreIds.has(accId)) continue;
+            }
+            if (!this.isAccountRunning(accId)) {
+              if (resumedCount > 0 && staggerMs > 0) {
+                await new Promise((resolve) => {
+                  let timer = null;
+                  const done = () => {
+                    if (timer) {
+                      clearTimeout(timer);
+                      timer = null;
+                    }
+                    if (this._restoreWaitWake === done) {
+                      this._restoreWaitWake = null;
+                    }
+                    resolve();
+                  };
+                  this._restoreWaitWake = done;
+                  timer = setTimeout(done, staggerMs);
+                });
+                if (this.isShuttingDown || this._restoreCancelled) break;
+                if (!this._pendingRestoreIds.has(accId)) continue;
+              }
+              const restoreAutoType = savedAutoStates[accId] || null;
+              await this.startAccount(accId, { restoreAutoType, isServerRestore: true });
+              resumedCount++;
+            }
+          } catch (err) {
+            console.error(`❌ Không thể khôi phục tài khoản [${accId}]:`, err.message);
+          } finally {
+            this._pendingRestoreIds.delete(accId);
           }
-          if (!this.isAccountRunning(accId)) {
-            const restoreAutoType = savedAutoStates[accId] || null;
-            await this.startAccount(accId, { restoreAutoType, isServerRestore: true });
-          }
-        } catch (err) {
-          console.error(`❌ Không thể khôi phục tài khoản [${accId}]:`, err.message);
         }
+      } finally {
+        this._pendingRestoreIds.clear();
+        this._restoreWaitWake = null;
       }
     } catch (err) {
       console.error('Error in resumePreviousRunningBots:', err.message);

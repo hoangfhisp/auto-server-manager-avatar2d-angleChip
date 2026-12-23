@@ -305,6 +305,48 @@ public class AvatarHeadlessLauncher {
                 || lower.contains("tạm khóa") || lower.contains("tạm khoá");
     }
 
+    public static boolean isActionableDisconnectPopup(String lower) {
+        if (lower == null || lower.trim().isEmpty())
+            return false;
+        if (lower.contains("đang lấy dữ liệu") || lower.contains("xin chờ")
+                || lower.contains("chờ xíu") || isNoisyInfoPopup(lower)) {
+            return false;
+        }
+        if (lower.contains("đang đăng nhập") && !lower.contains("tài khoản đang đăng nhập")) {
+            return false;
+        }
+        if (lower.contains("đang kết nối")) {
+            return false;
+        }
+        if (isTemporaryLockDialog(lower)) {
+            return true;
+        }
+        if (lower.contains("sai mật khẩu") || lower.contains("sai tài khoản")
+                || lower.contains("tài khoản hoặc mật khẩu")
+                || (lower.contains("mật khẩu") && (lower.contains("sai") || lower.contains("không đúng")))
+                || lower.contains("tài khoản không tồn tại") || lower.contains("không chính xác")
+                || lower.contains("khóa") || lower.contains("khoá")) {
+            return true;
+        }
+        return lower.contains("mất kết nối")
+                || lower.contains("kết nối thất bại")
+                || lower.contains("không thể kết nối")
+                || lower.contains("lỗi kết nối")
+                || lower.contains("bảo trì")
+                || lower.contains("quá tải")
+                || lower.contains("nơi khác")
+                || lower.contains("khác đăng nhập")
+                || lower.contains("máy khác")
+                || lower.contains("người đăng nhập")
+                || lower.contains("phiên làm việc")
+                || lower.contains("quá nhanh")
+                || lower.contains("tài khoản đang đăng nhập")
+                || lower.contains("đang online")
+                || lower.contains("timeout")
+                || lower.contains("socket")
+                || lower.contains("thất bại");
+    }
+
     private static boolean isNoisyInfoPopup(String lower) {
         if (lower == null)
             return false;
@@ -428,6 +470,205 @@ public class AvatarHeadlessLauncher {
         }
     }
 
+    private static byte[] buildMinimalTestClassBytes(
+            String internalName,
+            boolean isInterface,
+            String[] fieldNames,
+            String[] fieldDescs,
+            boolean[] fieldStatic,
+            boolean addStaticSingletonGetterDo) throws java.io.IOException {
+        java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+        java.io.DataOutputStream out = new java.io.DataOutputStream(baos);
+        out.writeInt(0xCAFEBABE);
+        out.writeShort(0);
+        out.writeShort(52);
+
+        int fCount = fieldNames == null ? 0 : fieldNames.length;
+        int extraCp = addStaticSingletonGetterDo ? 4 : 0; // Utf8 "do", Utf8 "()L<name>;", NameAndType, Fieldref
+        int cpCount = 10 + (fCount * 2) + extraCp;
+        out.writeShort(cpCount);
+
+        out.writeByte(1); out.writeUTF(internalName);           // #1
+        out.writeByte(7); out.writeShort(1);                    // #2 Class
+        out.writeByte(1); out.writeUTF("java/lang/Object");     // #3
+        out.writeByte(7); out.writeShort(3);                    // #4 Class
+        out.writeByte(1); out.writeUTF("<init>");               // #5
+        out.writeByte(1); out.writeUTF("()V");                  // #6
+        out.writeByte(1); out.writeUTF("Code");                 // #7
+        out.writeByte(10); out.writeShort(4); out.writeShort(9);// #8 Object.<init>
+        out.writeByte(12); out.writeShort(5); out.writeShort(6);// #9 NameAndType
+
+        int nextCp = 10;
+        int[] fNameIdx = new int[fCount];
+        int[] fDescIdx = new int[fCount];
+        for (int i = 0; i < fCount; i++) {
+            fNameIdx[i] = nextCp++;
+            out.writeByte(1); out.writeUTF(fieldNames[i]);
+            fDescIdx[i] = nextCp++;
+            out.writeByte(1); out.writeUTF(fieldDescs[i]);
+        }
+        int getterNameIdx = 0;
+        int getterDescIdx = 0;
+        int fieldRefIdx = 0;
+        if (addStaticSingletonGetterDo) {
+            getterNameIdx = nextCp++;
+            out.writeByte(1); out.writeUTF("do");
+            getterDescIdx = nextCp++;
+            out.writeByte(1); out.writeUTF("()L" + internalName + ";");
+            int natIdx = nextCp++;
+            out.writeByte(12); out.writeShort(fNameIdx[0]); out.writeShort(fDescIdx[0]);
+            fieldRefIdx = nextCp++;
+            out.writeByte(9); out.writeShort(2); out.writeShort(natIdx);
+        }
+
+        out.writeShort(isInterface ? 0x0601 : 0x0021);
+        out.writeShort(2); // this_class
+        out.writeShort(4); // super_class
+        out.writeShort(0); // interfaces_count
+
+        out.writeShort(fCount);
+        for (int i = 0; i < fCount; i++) {
+            out.writeShort(0x0001 | (fieldStatic[i] ? 0x0008 : 0));
+            out.writeShort(fNameIdx[i]);
+            out.writeShort(fDescIdx[i]);
+            out.writeShort(0);
+        }
+
+        int mCount = isInterface ? 0 : (addStaticSingletonGetterDo ? 2 : 1);
+        out.writeShort(mCount);
+        if (!isInterface) {
+            // <init>()V
+            out.writeShort(0x0001);
+            out.writeShort(5);
+            out.writeShort(6);
+            out.writeShort(1); // Code attr
+            out.writeShort(7);
+            out.writeInt(17);
+            out.writeShort(1); out.writeShort(1);
+            out.writeInt(5);
+            out.writeByte(0x2A); // aload_0
+            out.writeByte(0xB7); out.writeShort(8); // invokespecial Object.<init>
+            out.writeByte(0xB1); // return
+            out.writeShort(0); out.writeShort(0);
+        }
+        if (addStaticSingletonGetterDo) {
+            // public static <T> do()
+            out.writeShort(0x0009);
+            out.writeShort(getterNameIdx);
+            out.writeShort(getterDescIdx);
+            out.writeShort(1);
+            out.writeShort(7);
+            out.writeInt(16);
+            out.writeShort(1); out.writeShort(0);
+            out.writeInt(4);
+            out.writeByte(0xB2); out.writeShort(fieldRefIdx); // getstatic
+            out.writeByte(0xB0); // areturn
+            out.writeShort(0); out.writeShort(0);
+        }
+
+        out.writeShort(0); // class attributes_count
+        out.flush();
+        return baos.toByteArray();
+    }
+
+    private static java.lang.reflect.Field findExactField(Class<?> cls, String name, boolean isStatic, String typeName) {
+        for (java.lang.reflect.Field f : cls.getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) == isStatic
+                    && name.equals(f.getName())
+                    && typeName.equals(f.getType().getName())) {
+                f.setAccessible(true);
+                return f;
+            }
+        }
+        throw new AssertionError("Missing field " + cls.getName() + "." + name + " (" + typeName + ")");
+    }
+
+    private static void testChipMixReconnectReset() throws Exception {
+        final java.util.Map<String, byte[]> classBytes = new java.util.HashMap<String, byte[]>();
+        classBytes.put("bK", buildMinimalTestClassBytes("bK", true, null, null, null, false));
+        classBytes.put("hc", buildMinimalTestClassBytes("hc", false, null, null, null, false));
+        classBytes.put("main.AngelChip", buildMinimalTestClassBytes(
+                "main/AngelChip", false,
+                new String[] { "if", "if" },
+                new String[] { "I", "Ljava/lang/String;" },
+                new boolean[] { true, true },
+                false));
+        classBytes.put("fJ", buildMinimalTestClassBytes(
+                "fJ", false,
+                new String[] { "do", "do" },
+                new String[] { "LfJ;", "LbK;" },
+                new boolean[] { true, false },
+                true));
+        classBytes.put("bX", buildMinimalTestClassBytes(
+                "bX", false,
+                new String[] { "do", "do", "do", "do" },
+                new String[] { "LbX;", "Lhc;", "Z", "I" },
+                new boolean[] { true, true, true, false },
+                false));
+
+        ClassLoader memCl = new ClassLoader(AvatarHeadlessLauncher.class.getClassLoader()) {
+            @Override
+            protected Class<?> findClass(String name) throws ClassNotFoundException {
+                byte[] b = classBytes.get(name);
+                if (b == null) throw new ClassNotFoundException(name);
+                return defineClass(name, b, 0, b.length);
+            }
+        };
+
+        Class<?> bkCls = memCl.loadClass("bK");
+        Class<?> hcCls = memCl.loadClass("hc");
+        Class<?> acCls = memCl.loadClass("main.AngelChip");
+        Class<?> fjCls = memCl.loadClass("fJ");
+        Class<?> bxCls = memCl.loadClass("bX");
+
+        Object fjInst = fjCls.getDeclaredConstructor().newInstance();
+        Object bxInst = bxCls.getDeclaredConstructor().newInstance();
+        Object hcInst = hcCls.getDeclaredConstructor().newInstance();
+        Object bkProxy = java.lang.reflect.Proxy.newProxyInstance(
+                memCl, new Class<?>[] { bkCls }, (proxy, method, args) -> null);
+
+        java.lang.reflect.Field acIfInt = findExactField(acCls, "if", true, "int");
+        java.lang.reflect.Field acIfStr = findExactField(acCls, "if", true, "java.lang.String");
+        java.lang.reflect.Field fjStatic = findExactField(fjCls, "do", true, "fJ");
+        java.lang.reflect.Field fjSubHandler = findExactField(fjCls, "do", false, "bK");
+        java.lang.reflect.Field bxStatic = findExactField(bxCls, "do", true, "bX");
+        java.lang.reflect.Field bxTask = findExactField(bxCls, "do", true, "hc");
+        java.lang.reflect.Field bxRun = findExactField(bxCls, "do", true, "boolean");
+        java.lang.reflect.Field bxPrevCoins = findExactField(bxCls, "do", false, "int");
+
+        acIfInt.setInt(null, 12);
+        acIfStr.set(null, "keep");
+        fjStatic.set(null, fjInst);
+        fjSubHandler.set(fjInst, bkProxy);
+        bxStatic.set(null, bxInst);
+        bxTask.set(null, hcInst);
+        bxRun.setBoolean(null, true);
+        bxPrevCoins.setInt(bxInst, 50000);
+
+        // Non-ChipMix guard must leave all fields untouched
+        AvatarModAdapter.resetChipMixReconnectState(memCl, ModSchema.UP_XU);
+        if (acIfInt.getInt(null) != 12 || fjSubHandler.get(fjInst) != bkProxy
+                || bxTask.get(null) != hcInst || !bxRun.getBoolean(null) || bxPrevCoins.getInt(bxInst) != 50000) {
+            throw new AssertionError("Non-ChipMix guard failed: fields were modified");
+        }
+
+        // ChipMix reset must restore AngelChip.if=8, clear fJ.do=null, clear bX.do(hc)=null, pause tracker
+        AvatarModAdapter.resetChipMixReconnectState(memCl, ModSchema.CHIP_MIX);
+        if (acIfInt.getInt(null) != 8) {
+            throw new AssertionError("Expected main.AngelChip.if=8, got " + acIfInt.getInt(null));
+        }
+        if (!"keep".equals(acIfStr.get(null))) {
+            throw new AssertionError("Overloaded String main.AngelChip.if was overwritten");
+        }
+        if (fjSubHandler.get(fjInst) != null || fjStatic.get(null) != fjInst) {
+            throw new AssertionError("Expected fJ.do().do=null while preserving singleton fJ.do");
+        }
+        if (bxTask.get(null) != null || bxStatic.get(null) != bxInst
+                || bxRun.getBoolean(null) || bxPrevCoins.getInt(bxInst) != -1) {
+            throw new AssertionError("Expected bX.do(hc)=null, bX.do(boolean)=false, bX.do(int)=-1");
+        }
+    }
+
     private static void runSelfTests() {
         if (AvatarModAdapter.reconcileEarnedCoins(81182044L, 81182044L, 2000000, 83182044) != 2000000) {
             throw new AssertionError("Positive reconnect spike failed");
@@ -453,6 +694,21 @@ public class AvatarHeadlessLauncher {
         }
         if (parseTempLockReloginDelayMs("Tài khoản tạm khóa", cal.getTimeInMillis()) != TEMP_LOCK_BUFFER_MS) {
             throw new AssertionError("Temp lock fallback failed");
+        }
+        if (!isActionableDisconnectPopup("kết nối thất bại. xin kiểm tra kết nối wifi/3g (ok)")) {
+            throw new AssertionError("Expected actionable disconnect popup for connection failure");
+        }
+        if (!isActionableDisconnectPopup("bạn bị khóa ongame vì nhập mã pin sai quá nhiều lần")) {
+            throw new AssertionError("Expected actionable disconnect popup for temp lock");
+        }
+        if (isActionableDisconnectPopup("xin chờ...") || isActionableDisconnectPopup("đang kết nối tới máy chủ")
+                || isActionableDisconnectPopup("khu vực đã đầy")) {
+            throw new AssertionError("Benign info/loading popup should not trigger early break");
+        }
+        try {
+            testChipMixReconnectReset();
+        } catch (Exception e) {
+            throw new AssertionError("ChipMix reconnect reset test failed", e);
         }
         System.out.println("SELFTEST_OK");
     }
@@ -732,6 +988,15 @@ public class AvatarHeadlessLauncher {
                                         }
                                     }
                                 }
+                                String breakLower = candidateDialog.toLowerCase();
+                                boolean withinLoginGrace = !isCurrentlyOnline && (
+                                        ((breakLower.contains("tài khoản đang đăng nhập") || breakLower.contains("đang online"))
+                                                && (System.currentTimeMillis() - lastLoginAttemptTime < 15000L))
+                                        || (breakLower.contains("mất kết nối")
+                                                && (System.currentTimeMillis() - lastLoginAttemptTime < 3000L)));
+                                if (!withinLoginGrace && isActionableDisconnectPopup(breakLower)) {
+                                    break;
+                                }
                             }
                         }
 
@@ -907,6 +1172,7 @@ public class AvatarHeadlessLauncher {
                                         System.out.println("🔍 [NET_DEBUG] (on_error_popup): " + AvatarModAdapter.getNetworkDebugInfo());
                                     }
                                     AvatarModAdapter.dismissCurrentDialogOnly();
+                                    AvatarModAdapter.forceResetNetworkSocket();
                                     consecutiveReconnectAttempts++;
                                     String shortReason = currentDialog;
                                     boolean reasonChanged = !shortReason.equals(lastReconnectReason);
@@ -1022,6 +1288,7 @@ public class AvatarHeadlessLauncher {
                                 System.out.println(
                                         "[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\"Mất kết nối / Đóng socket, đang đăng nhập lại sau 20s...\"}");
                                 AvatarModAdapter.dismissCurrentDialogOnly();
+                                AvatarModAdapter.forceResetNetworkSocket();
                                 consecutiveReconnectAttempts++;
                                 String shortReason = "Đóng socket / mất kết nối";
                                 boolean reasonChanged = !shortReason.equals(lastReconnectReason);
@@ -1037,10 +1304,10 @@ public class AvatarHeadlessLauncher {
                                 continue;
                             } else if (!inWorld) {
                                 // Socket vẫn mở nhưng nhân vật chưa ở trong map (có thể đang chuyển map/khu)
-                                // Cho phép grace period 5 giây để game nạp map xong trước khi coi là bị đăng xuất
+                                // Cho phép grace period 10 giây để game nạp map xong trước khi coi là bị đăng xuất
                                 if (playerNullSince == 0) {
                                     playerNullSince = now;
-                                } else if (now - playerNullSince > 5000L) {
+                                } else if (now - playerNullSince > 10000L) {
                                     isCurrentlyOnline = false;
                                     isCurrentlyOnlineHolder[0] = false;
                                     AvatarModAdapter.pauseTaskControllerCoinTracker();
@@ -1051,6 +1318,7 @@ public class AvatarHeadlessLauncher {
                                     System.out.println(
                                             "[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\"Bị đăng xuất khỏi nhân vật, đang đăng nhập lại sau 20s...\"}");
                                     AvatarModAdapter.dismissCurrentDialogOnly();
+                                    AvatarModAdapter.forceResetNetworkSocket();
                                     consecutiveReconnectAttempts++;
                                     String shortReason = "Đăng xuất khỏi nhân vật";
                                     boolean reasonChanged = !shortReason.equals(lastReconnectReason);
@@ -1087,6 +1355,7 @@ public class AvatarHeadlessLauncher {
                             System.out.println(
                                     "[ACCOUNT_STATUS]: {\"state\":\"disconnected\",\"message\":\"Đang kết nối lại máy chủ sau 20s...\"}");
                             AvatarModAdapter.dismissCurrentDialogOnly();
+                            AvatarModAdapter.forceResetNetworkSocket();
                             consecutiveReconnectAttempts++;
                             String shortReason = "Chưa vào được game";
                             boolean reasonChanged = !shortReason.equals(lastReconnectReason);

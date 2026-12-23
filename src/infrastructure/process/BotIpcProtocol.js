@@ -254,8 +254,18 @@ class BotIpcProtocol {
           }
         }
 
-        // Coins detected -> verify online
-        if ((parsed.coins > 0 || currentStats.coins > 0) && !currentAccountState.isError && currentAccountState.state !== 'online') {
+        // Only infer initial online state from fresh positive coins during startup/connecting;
+        // never overwrite disconnected/maintenance/offline/completed states with cached stats.
+        const canInferOnlineFromStats =
+          !currentAccountState.state ||
+          currentAccountState.state === 'starting' ||
+          currentAccountState.state === 'connecting';
+        if (
+          parsed.coins > 0 &&
+          canInferOnlineFromStats &&
+          !currentAccountState.isError &&
+          !currentAccountState.isMaintenance
+        ) {
           result.accountStatusUpdate = {
             state: 'online',
             message: 'Đang Treo Online',

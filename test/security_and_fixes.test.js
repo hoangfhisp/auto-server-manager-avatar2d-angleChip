@@ -274,6 +274,35 @@ describe('Security Hardening & Bug Fixes', () => {
     assert.equal(parsedLogout.handledSpecialPacket, true);
     assert.equal(parsedLogout.accountStatusUpdate?.state, 'disconnected');
 
+    // Stale/cached [PLAYER_STATS] must never flip disconnected/maintenance/offline back to online
+    for (const nonConnectState of ['disconnected', 'maintenance', 'offline']) {
+      const statsDuringNonOnline = BotIpcProtocol.parseLine(
+        '[PLAYER_STATS]: {"coins":13791540,"isAutoRunning":true,"autoType":"diamond"}',
+        'stdout',
+        {
+          username: 'hoangbmt023',
+          accountState: { state: nonConnectState, isError: false, isMaintenance: nonConnectState === 'maintenance' },
+          playerStats: { coins: 13791540 }
+        }
+      );
+      assert.equal(statsDuringNonOnline.accountStatusUpdate, null, `PLAYER_STATS must not overwrite ${nonConnectState} state`);
+    }
+
+    // Startup/connecting states still infer online when fresh positive coins arrive, but NOT from stale currentStats when parsed.coins === 0
+    const statsConnectingFresh = BotIpcProtocol.parseLine(
+      '[PLAYER_STATS]: {"coins":500000}',
+      'stdout',
+      { username: 'ol236', accountState: { state: 'connecting', isError: false }, playerStats: { coins: 0 } }
+    );
+    assert.equal(statsConnectingFresh.accountStatusUpdate?.state, 'online');
+
+    const statsConnectingZero = BotIpcProtocol.parseLine(
+      '[PLAYER_STATS]: {"coins":0}',
+      'stdout',
+      { username: 'ol236', accountState: { state: 'connecting', isError: false }, playerStats: { coins: 500000 } }
+    );
+    assert.equal(statsConnectingZero.accountStatusUpdate, null);
+
     const rootDir = path.resolve(__dirname, '..');
     const srcDir = path.join(rootDir, 'java-engine', 'src');
     const binDir = path.join(rootDir, 'java-engine', 'bin');
@@ -293,6 +322,77 @@ describe('Security Hardening & Bug Fixes', () => {
     const javaBin = JavaDetector.findJavaExecutable() || 'java';
     const out = execFileSync(javaBin, ['-cp', binDir, 'AvatarHeadlessLauncher', '--selftest'], { cwd: rootDir, encoding: 'utf8' });
     assert.match(out, /SELFTEST_OK/);
+  });
+
+  it('MultiBotManager preserves pending restores in runningAccountIds and cancels pending launches on stopAll()', async () => {
+    const MultiBotManager = require('../src/application/services/MultiBotManager');
+    const origStagger = process.env.BOT_RESUME_STAGGER_MS;
+    process.env.BOT_RESUME_STAGGER_MS = '120';
+
+    try {
+      const store = new Map([
+        ['autoStart', true],
+        ['runningAccountIds', ['acc-1', 'acc-2', 'acc-3']],
+        ['botRunningState', true]
+      ]);
+      const settingRepo = {
+        get: async (k) => store.get(k),
+        set: async (k, v) => { store.set(k, v); }
+      };
+      const accountRepo = {
+        findAll: async () => [
+          { id: 'acc-1', username: 'u1' },
+          { id: 'acc-2', username: 'u2' },
+          { id: 'acc-3', username: 'u3' }
+        ]
+      };
+      const sseBus = {
+        getIpcBus: () => ({ on: () => {}, sendCommand: () => {} }),
+        addLog: () => {},
+        broadcast: () => {}
+      };
+      const mgr = new MultiBotManager(accountRepo, null, null, settingRepo, sseBus);
+      mgr.processRegistry = {
+        getBot: () => null,
+        getActiveBots: () => ({}),
+        isAccountRunning: () => false,
+        unregister: () => {}
+      };
+
+      const started = [];
+      let persistedAfterFirst = null;
+      mgr.startAccount = async (id) => {
+        started.push(id);
+        mgr.runningBots.set(id, {
+          stop: () => {},
+          getStatus: () => ({ running: true })
+        });
+        await mgr.persistRunningState();
+        if (id === 'acc-1') {
+          persistedAfterFirst = [...(store.get('runningAccountIds') || [])];
+        }
+        return { success: true };
+      };
+
+      // Start staggered resume and call stopAll() while acc-2 is waiting
+      const resumePromise = mgr.resumePreviousRunningBots();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepStrictEqual(started, ['acc-1']);
+      assert.deepStrictEqual(persistedAfterFirst.sort(), ['acc-1', 'acc-2', 'acc-3']);
+
+      await mgr.stopAll();
+      await resumePromise;
+
+      assert.deepStrictEqual(started, ['acc-1']);
+      assert.deepStrictEqual(store.get('runningAccountIds'), []);
+      assert.equal(store.get('botRunningState'), false);
+    } finally {
+      if (origStagger === undefined) {
+        delete process.env.BOT_RESUME_STAGGER_MS;
+      } else {
+        process.env.BOT_RESUME_STAGGER_MS = origStagger;
+      }
+    }
   });
 
   it('BillingUseCase.scheduleNextPendingSweep schedules 0 timers when idle and arms 1 timer when PENDING exists', async () => {
